@@ -28,7 +28,7 @@ A local surrogate reconstructs the model's ACs from atomic physicochemical descr
 
 ![Dapagliflozin, Analog 1, and Analog 2 bound to SGLT2 at 100 ns, in the same view](assets/md_binding_poses_100ns.png)
 
-*Figure S11. The panels show the final frame of one bound-state trajectory per ligand, aligned on the same 27 SGLT2 binding-site Cα atoms and rendered in ChimeraX at the same orientation and magnification.*
+*Figure 10a. The panels show the final frame of one bound-state trajectory per ligand, aligned on the same 27 SGLT2 binding-site Cα atoms and rendered in ChimeraX at the same orientation and magnification.*
 
 ## SGLT2 case study
 
