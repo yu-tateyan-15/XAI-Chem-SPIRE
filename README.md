@@ -7,32 +7,28 @@ SPIRE explains molecular property predictions in physicochemical terms. A graph 
 Developed and tested using **Google Colab** and **macOS**. Dependency versions are listed in [requirements.txt](requirements.txt).
 
 <p align="center">
-  <img src="assets/graphical_abstract.png" width="480" alt="XAI in Chemistry: atom-level evidence to physicochemical interpretation">
+  <img src="assets/graphical_abstract.jpg" width="760" alt="SPIRE links atom-level attribution to physicochemical interpretation">
 </p>
 
 ## Atom contributions and their interpretation
 
-An **atom contribution (AC)** is an atom's signed contribution to the model prediction. ACs sum to the prediction together with a separate affine baseline. Red denotes positive contributions and blue negative contributions. Both examples use the same raw color scale (±0.35 pIC50; values beyond this range saturate). Map titles show **predicted** pIC50.
+An **atom contribution (AC)** is an atom's signed contribution to the model prediction. The contributions and a separate affine baseline sum to the prediction. The maps compare dapagliflozin with Analog 1 (1214) and Analog 2 (1244) using the fold-0 regularized CheMeleon model. Their experimental pIC₅₀ values are 8.89, 5.05, and 4.59, respectively. Pair 2 is a two-cut structural comparison.
 
-### Dapagliflozin vs. 1214
+![Atom contributions, conformational flexibility, and local electron acceptance for both dapagliflozin–analog pairs](assets/atom_contributions_and_descriptors.png)
 
-Experimental pIC50: **8.89 vs. 5.05** (difference: 3.84).
+*Figure 9. In the AC maps (a, d), red indicates positive contributions and blue indicates negative contributions. Values next to the compound names are experimental pIC₅₀.*
 
-![Raw atom contributions for dapagliflozin and 1214, without atom indices](assets/ac_dapa_1214.png)
+A local surrogate reconstructs the model's ACs from atomic physicochemical descriptors. The bars show each descriptor's signed contribution to the reconstructed changed-region AC difference (analog minus dapagliflozin).
 
-**Descriptor-based reconstruction** approximates the learned ACs with atom-level physicochemical descriptors. Below, signed effects describe each descriptor's contribution to the reconstructed changed-region difference (**analog − dapagliflozin**); absolute shares show relative magnitudes, not percentages of experimental activity.
+![Signed descriptor contributions to the reconstructed changed-region atom contribution difference for both pairs](assets/descriptor_effects.png)
 
-![Descriptor effects and absolute shares for dapagliflozin to 1214](assets/descriptor_effect_dapa_1214.png)
+*Figure 8. Negative contributions lower the reconstructed sum for the analog.*
 
-### Dapagliflozin vs. 1244
+## SGLT2-bound poses after 100 ns
 
-Experimental pIC50: **8.89 vs. 4.59** (difference: 4.30). This example is a two-cut structural comparison rather than a strict single-cut MMP.
+![Dapagliflozin, Analog 1, and Analog 2 bound to SGLT2 at 100 ns, in the same view](assets/md_binding_poses_100ns.png)
 
-![Raw atom contributions for dapagliflozin and 1244, without atom indices](assets/ac_dapa_1244.png)
-
-![Descriptor effects and absolute shares for dapagliflozin to 1244](assets/descriptor_effect_dapa_1244.png)
-
-*Existing regularized SGLT2 reference results (fold 0). Maps and surrogate effects describe model evidence, not experimentally measured atomic effects or causal mechanisms. Each descriptor-effect panel retains its original labeled axis range.*
+*The panels show the final frame of one bound-state trajectory per ligand, aligned on the same 27 SGLT2 binding-site Cα atoms and rendered in ChimeraX at the same orientation and magnification.*
 
 ## SGLT2 case study
 
