@@ -57,5 +57,3 @@ The same workflow is also illustrated on other molecular prediction tasks.
 If you use SPIRE or this code in your research, please cite the accompanying manuscript:
 
 > Yusuke Tateishi, Junwei Shen, Masayoshi Aritsugi, and Shinichiro Nakamura. *Physicochemical Interpretation of Atom Contributions to Molecular Property Predictions*. Unpublished manuscript.
-
-DOI: *** (to be assigned).
