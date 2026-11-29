@@ -6,10 +6,6 @@ SPIRE explains molecular property predictions in physicochemical terms. A graph 
 
 Developed and tested using **Google Colab** and **macOS**. Dependency versions are listed in [requirements.txt](requirements.txt).
 
-<p align="center">
-  <img src="assets/graphical_abstract.jpg" width="760" alt="SPIRE links atom-level attribution to physicochemical interpretation">
-</p>
-
 ## Atom contributions and their interpretation
 
 An **atom contribution (AC)** is an atom's signed contribution to the model prediction. The contributions and a separate affine baseline sum to the prediction. The maps compare dapagliflozin with Analog 1 (1214) and Analog 2 (1244) using the fold-0 regularized CheMeleon model. Their experimental pIC₅₀ values are 8.89, 5.05, and 4.59, respectively. Pair 2 is a two-cut structural comparison.
