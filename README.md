@@ -6,6 +6,26 @@ SPIRE explains molecular property predictions in physicochemical terms. A graph 
 
 Developed and tested using **Google Colab** and **macOS**. Dependency versions are listed in [requirements.txt](requirements.txt).
 
+## Run the SGLT2 case study
+
+Run the notebooks from the repository root. The model-training environment is listed in [requirements.txt](requirements.txt).
+
+| Goal | Notebook | Inputs |
+|---|---|---|
+| Reconstruct fold-0 R atom contributions with Ridge | [Reference reconstruction](notebooks_for_sglt2/02_reconstruction.ipynb) | [Fixed R atom contributions](sglt2_data/reference_R_ac.csv.gz), computed descriptors, and matched molecular pairs. |
+| Retrain the SGLT2 models | [Regularized R](notebooks_for_sglt2/01_training_R.ipynb) · [Unregularized U](notebooks_for_sglt2/01_training_U.ipynb) | ChEMBL 37, target CHEMBL3884, fixed folds, and the [CheMeleon encoder](https://zenodo.org/records/15460715). Save the encoder as `checkpoints/chemeleon_mp.pt`. |
+
+### Repository layout
+
+| Path | Contents |
+|---|---|
+| [`xai_chem/`](xai_chem/) and [`configs/`](configs/) | SPIRE implementation and R/U training configurations |
+| [`sglt2_data/`](sglt2_data/) | Activity, fixed folds, MMPs, descriptors, and R fold-0 reference atom contributions |
+| [`assets/`](assets/) | README figures, including the final bound poses shown in Fig. 10a |
+| [`test_sample/`](test_sample/) | Notebooks and inputs for additional prediction tasks |
+
+The [MIT License](LICENSE) applies to the original SPIRE source and notebook code. See the [data notices](sglt2_data/README.md) for external materials.
+
 ## Atom contributions and their interpretation
 
 An **atom contribution (AC)** is an atom's signed contribution to the model prediction. The contributions and a separate affine baseline sum to the prediction. The maps compare dapagliflozin with Analog 1 (1214) and Analog 2 (1244) using the fold-0 regularized CheMeleon model. Their experimental pIC₅₀ values are 8.89, 5.05, and 4.59, respectively. Pair 2 is a two-cut structural comparison.
@@ -25,13 +45,6 @@ A local surrogate reconstructs the model's ACs from atomic physicochemical descr
 ![Dapagliflozin, Analog 1, and Analog 2 bound to SGLT2 at 100 ns, in the same view](assets/md_binding_poses_100ns.png)
 
 *Figure 10a. The panels show the final frame of one bound-state trajectory per ligand, aligned on the same 27 SGLT2 binding-site Cα atoms and rendered in ChimeraX at the same orientation and magnification.*
-
-## SGLT2 case study
-
-| Executed notebook | Purpose | Data source |
-|---|---|---|
-| [Training R](notebooks_for_sglt2/01_training_R.ipynb) · [U](notebooks_for_sglt2/01_training_U.ipynb) | SGLT2 model training and AC regularization | [ChEMBL 37](https://www.ebi.ac.uk/chembl/), CHEMBL3884 |
-| [Reference reconstruction](notebooks_for_sglt2/02_reconstruction.ipynb) | In-sample reconstruction of reference R ACs | [This study](sglt2_data/README.md): reference ACs and computed descriptors |
 
 ## Additional examples
 

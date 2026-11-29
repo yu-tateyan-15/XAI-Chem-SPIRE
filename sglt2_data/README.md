@@ -7,9 +7,11 @@
 - The physical descriptors are weighted CREST displacement, Hessian RMSF, Fukui+/−,
   neutral charge squared, and OpenFF LJ epsilon/sigma. This distribution reconstructs
   from their fixed numerical table; it does not recompute the physical calculations.
-- The R fold-0 AC table supports reconstruction without author-trained weights.
-  `notebooks_for_sglt2/01_training_R.ipynb` and `01_training_U.ipynb` retain the selected model architecture, objective coefficients and
-  fixed per-fold gradient scales. Exact retraining values may depend on the runtime.
+- The [R fold-0 reference atom contributions](reference_R_ac.csv.gz) support the
+  [Ridge reconstruction notebook](../notebooks_for_sglt2/02_reconstruction.ipynb).
+  The [R and U training notebooks](../README.md#run-the-sglt2-case-study) retain
+  the selected architectures, objective coefficients, and fixed gradient scales.
+  Exact retraining values may depend on the runtime.
 - **FreeSolv (optional validation example):** the upstream v0.52 snapshot has 642 molecules. Keep its bundled
   [README](../test_sample/input_data/freesolv/README.md), [license](../test_sample/input_data/freesolv/LICENSE), and
   [dataset citation](https://github.com/MobleyLab/FreeSolv). The target is hydration
