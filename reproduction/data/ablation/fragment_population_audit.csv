@@ -1,0 +1,17 @@
+model,folds,occurrences,shared_fold_fragments,matched
+c1_d1_p1_s1,5,49373,55,True
+c1_d1_p1_s0,5,49373,55,True
+c1_d1_p0_s1,5,49373,55,True
+c1_d1_p0_s0,5,49373,55,True
+c1_d0_p1_s1,5,49373,55,True
+c1_d0_p1_s0,5,49373,55,True
+c1_d0_p0_s1,5,49373,55,True
+c1_d0_p0_s0,5,49373,55,True
+c0_d1_p1_s1,5,49373,55,True
+c0_d1_p1_s0,5,49373,55,True
+c0_d1_p0_s1,5,49373,55,True
+c0_d1_p0_s0,5,49373,55,True
+c0_d0_p1_s1,5,49373,55,True
+c0_d0_p1_s0,5,49373,55,True
+c0_d0_p0_s1,5,49373,55,True
+c0_d0_p0_s0,5,49373,55,True

@@ -1,0 +1,81 @@
+{
+  "schema_version": 2,
+  "notebook": "Train_run_ac_head_less.ipynb",
+  "stage": "ac_head_less",
+  "study": "chemeleon_ac_head_less_config_json_260812_50_trials_chemeleon",
+  "parameters": {
+    "runtime": {
+      "project_root": "original_run/",
+      "local_project_root": "original_run/",
+      "install_colab_dependencies": false,
+      "use_colab_local_inputs": true,
+      "device": "cuda:0"
+    },
+    "data": {
+      "encoder_name": "chemeleon",
+      "representation_cache": "Atom_representation/pretrained_model/chemeleon/cache/production_cpu",
+      "folds": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "execution": {
+      "run_mode": "train",
+      "config_profile": "manual",
+      "epochs": 200,
+      "early_stopping_patience": 100,
+      "checkpoint_selection": "best_validation",
+      "seed": 42,
+      "run_posthoc_attribution": true
+    },
+    "model": {
+      "backbone_name": "transformer",
+      "backbone_residual": false,
+      "backbone_normalization": "layernorm",
+      "hidden_dim": 256,
+      "num_layers": 1,
+      "dropout": 0.25,
+      "graph_head_hidden_dim": 384,
+      "graph_head_dropout": 0.2,
+      "graph_readout_pooling": "sum_mean_max",
+      "graph_head_num_layers": 2,
+      "graph_head_layer_norm": true
+    },
+    "objective": {
+      "mmp_weight": 0.0,
+      "fragment_frequency_weight": 0.0,
+      "prediction_loss_mode": "huber",
+      "prediction_huber_delta": 0.5
+    },
+    "optimizer": {
+      "batch_size": 128,
+      "learning_rate": 0.00036225491708347085,
+      "weight_decay": 9.064622902466012e-05,
+      "lr_reduce_factor": 0.7,
+      "lr_patience": 6,
+      "min_lr": 1e-06
+    },
+    "output": {
+      "optuna_trial_number": 42,
+      "train_output_dir": "Modeling/notebooks/optimization/output/chemeleon_ac_head_less_config_json_260812_50_trials/chemeleon/selected_full_evaluation/training_output",
+      "trial_result_path": "Modeling/notebooks/optimization/output/chemeleon_ac_head_less_config_json_260812_50_trials/chemeleon/selected_full_evaluation/trial_result.json"
+    },
+    "visualization": {
+      "draw_atom_indices": false,
+      "molecule_preview_count": 3,
+      "yy_limits": [
+        3.8,
+        9.7
+      ],
+      "n_posthoc_mmp_pairs": 5,
+      "posthoc_ig_steps": 50,
+      "posthoc_gradient_shap_samples": 200,
+      "posthoc_kernel_shap_samples": 150,
+      "posthoc_scale_quantile": 0.99
+    }
+  },
+  "run_label": "selected_trial_0042"
+}

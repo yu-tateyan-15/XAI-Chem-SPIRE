@@ -1,0 +1,7 @@
+metric,left,right,n,pearson,spearman,mae,rmse,note
+neutral_energy_centered,pyscf_s0_sp_energy_ev_centered,mlip_neutral_energy_ev_centered,16,0.9999999736026345,1.0,21.437964663594016,21.777261111286098,Centered absolute energies; trend only.
+cationization_energy,pyscf_cationization_energy_ev,mlip_cationization_energy_ev,16,0.674892955898654,0.6382352941176471,0.5405104331370867,1.2264767196996842,"Same vertical cation-minus-neutral sign convention, different model family."
+anion_delta_energy,pyscf_anion_delta_energy_ev,mlip_anion_delta_energy_ev,16,0.4757450090417442,0.5470588235294118,0.6507628054788483,1.4518130063672627,"Same vertical anion-minus-neutral sign convention, different model family."
+electron_attachment_energy,pyscf_electron_attachment_energy_ev,mlip_electron_attachment_energy_ev,16,0.4757450090417442,0.5470588235294118,0.6507628054788483,1.4518130063672627,"Same neutral-minus-anion sign convention, different model family."
+neutral_force_norm,pyscf_s0_fmax_ev_A,mlip_hessian_reference_fmax_ev_a,16,0.20106016861184342,0.38823529411764707,0.0036496269654026484,0.004040732636984101,Force magnitude diagnostic; not a fitted equality target.
+frequency_vs_hessian_rmsf,pyscf_freq_mean_frequency_cm1,mlip_hessian_mean_rmsf_A,3,-0.2226749016941958,-0.5,1457.985067018625,1461.041356024313,Different observables; qualitative stiffness/flexibility diagnostic only.

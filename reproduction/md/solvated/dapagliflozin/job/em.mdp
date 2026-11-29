@@ -1,0 +1,15 @@
+integrator = steep
+emtol = 1000
+emstep = 0.01
+nsteps = 50000
+cutoff-scheme = Verlet
+rlist = 1.0
+rcoulomb = 1.0
+rvdw = 1.0
+coulombtype = PME
+DispCorr = EnerPres
+pbc = xyz
+constraints = h-bonds
+constraint-algorithm = lincs
+lincs-order = 4
+lincs-iter = 2

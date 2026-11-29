@@ -1,0 +1,11 @@
+{
+  "case_count": 23,
+  "comparison_row_count": 1571786,
+  "finite_input_only": true,
+  "maximum_absolute_difference": 7.105427357601002e-15,
+  "paper_commit": "a124bc2b1740a29db1127e389ece1f4ee1adacd8",
+  "passed": true,
+  "reference": "Janssen et al., Digital Discovery 2026, DOI:10.1039/D5DD00398A",
+  "repository": "https://github.com/kerjans/ml-XAI",
+  "tolerance": 1e-12
+}

@@ -1,0 +1,7 @@
+{
+  "molecule_count": 651580,
+  "heavy_atom_count": 21637053,
+  "hit_threshold_pIC50": 8.0,
+  "hit_count": 694,
+  "atom_budget": 8192
+}

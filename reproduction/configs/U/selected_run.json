@@ -1,0 +1,78 @@
+{
+  "schema_version": 2,
+  "notebook": "Train_run.ipynb",
+  "stage": "stage_a",
+  "study": "stage_a_chemeleon_representation_architecture_config_json_260812_50_trials_chemeleon",
+  "parameters": {
+    "runtime": {
+      "project_root": "original_run/",
+      "local_project_root": "original_run/",
+      "install_colab_dependencies": false,
+      "use_colab_local_inputs": true,
+      "device": "cuda:0"
+    },
+    "data": {
+      "encoder_name": "chemeleon",
+      "representation_cache": "Atom_representation/pretrained_model/chemeleon/cache/production_cpu",
+      "folds": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "use_full_dataset": false
+    },
+    "execution": {
+      "run_mode": "train",
+      "config_profile": "manual",
+      "epochs": 200,
+      "full_dataset_epochs": 200,
+      "early_stopping_patience": 50,
+      "checkpoint_selection": "best_validation",
+      "seed": 42
+    },
+    "model": {
+      "backbone_name": "gatv2",
+      "backbone_residual": false,
+      "backbone_normalization": "graphnorm",
+      "hidden_dim": 384,
+      "num_layers": 1,
+      "dropout": 0.2,
+      "readout_hidden_dim": 128,
+      "readout_num_layers": 3,
+      "output_head_init_std": 0.001
+    },
+    "objective": {
+      "mmp_weight": 0.0,
+      "mmp_core_weight": 3.0,
+      "mmp_difference_weight": 1.0,
+      "fragment_frequency_weight": 0.0,
+      "fragment_positive_weight": 1.0,
+      "fragment_consistency_weight": 1.0,
+      "prediction_loss_mode": "huber",
+      "prediction_huber_delta": 0.5
+    },
+    "optimizer": {
+      "optimization_mode": "minibatch",
+      "supervised_batch_size": 128,
+      "learning_rate": 0.00019369357712911727,
+      "weight_decay": 0.0014627096696123237
+    },
+    "output": {
+      "optuna_trial_number": 42,
+      "train_output_dir": "Modeling/notebooks/optimization/output/stage_a_chemeleon_representation_architecture_config_json_260812_50_trials/chemeleon/trials/trial_0042/training_output",
+      "trial_result_path": "Modeling/notebooks/optimization/output/stage_a_chemeleon_representation_architecture_config_json_260812_50_trials/chemeleon/trials/trial_0042/trial_result.json",
+      "run_name": "stage_a_chemeleon_representation_architecture_config_json_260812_50_trials_chemeleon_trial_0042"
+    },
+    "visualization": {
+      "draw_atom_indices": false,
+      "molecule_preview_count": 3,
+      "yy_limits": [
+        3.8,
+        9.7
+      ],
+      "map_symmetric_limit": 0.35
+    }
+  }
+}

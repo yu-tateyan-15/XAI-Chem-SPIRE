@@ -8,23 +8,24 @@ Developed and tested using **Google Colab** and **macOS**. Dependency versions a
 
 ## Run the SGLT2 case study
 
-Run the notebooks from the repository root. The model-training environment is listed in [requirements.txt](requirements.txt).
+Run the notebooks from the repository root. The [reproducibility guide](reproduction/README.md) maps the manuscript and Supporting Information to the exact inputs, settings, and archived outputs.
 
-| Goal | Notebook | Inputs |
+| Goal | Notebook | What it uses |
 |---|---|---|
-| Reconstruct fold-0 R atom contributions with Ridge | [Reference reconstruction](notebooks_for_sglt2/02_reconstruction.ipynb) | [Fixed R atom contributions](sglt2_data/reference_R_ac.csv.gz), computed descriptors, and matched molecular pairs. |
-| Retrain the SGLT2 models | [Regularized R](notebooks_for_sglt2/01_training_R.ipynb) · [Unregularized U](notebooks_for_sglt2/01_training_U.ipynb) | ChEMBL 37, target CHEMBL3884, fixed folds, and the [CheMeleon encoder](https://zenodo.org/records/15460715). Save the encoder as `checkpoints/chemeleon_mp.pt`. |
+| Recalculate manuscript tables | [Source](notebooks_for_sglt2/03_reproduce_jcim_tables.ipynb) · [Executed record](notebooks_for_sglt2/output/executed_notebooks/03_reproduce_jcim_tables_executed.ipynb) | Saved predictions, matched-pair results, and descriptor fits. Uses NumPy and pandas. |
+| Fit the local Ridge models | [Reference reconstruction](notebooks_for_sglt2/02_reconstruction.ipynb) | [Public descriptors, MMPs, and R/U reference atom contributions](sglt2_data/README.md). |
+| Retrain the SGLT2 predictors | [Regularized R](notebooks_for_sglt2/01_training_R.ipynb) · [Unregularized U](notebooks_for_sglt2/01_training_U.ipynb) | ChEMBL 37 fixed folds and a separately downloaded [CheMeleon encoder](https://zenodo.org/records/15460715). Save the encoder as `checkpoints/chemeleon_mp.pt`. |
 
 ### Repository layout
 
 | Path | Contents |
 |---|---|
-| [`xai_chem/`](xai_chem/) and [`configs/`](configs/) | SPIRE implementation and R/U training configurations |
-| [`sglt2_data/`](sglt2_data/) | Activity, fixed folds, MMPs, descriptors, and R fold-0 reference atom contributions |
-| [`assets/`](assets/) | README figures, including the final bound poses shown in Fig. 10a |
-| [`test_sample/`](test_sample/) | Notebooks and inputs for additional prediction tasks |
+| [`xai_chem/`](xai_chem/) and [`configs/`](configs/) | SPIRE implementation and public R/U training configurations |
+| [`sglt2_data/`](sglt2_data/) | Curated activity, fixed folds, MMPs, descriptors, and fold-0 R/U reference atom contributions |
+| [`reproduction/`](reproduction/) | Manuscript evidence, selected checkpoints, and [MD inputs and snapshots](reproduction/md/) |
+| [`assets/`](assets/) and [`test_sample/`](test_sample/) | README figures and notebooks for additional prediction tasks |
 
-The [MIT License](LICENSE) applies to the original SPIRE source and notebook code. See the [data notices](sglt2_data/README.md) for external materials.
+SPIRE's original source and notebook code are available under the [MIT License](LICENSE). See the [data notices](sglt2_data/README.md) for upstream materials.
 
 ## Atom contributions and their interpretation
 

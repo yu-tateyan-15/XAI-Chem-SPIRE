@@ -7,10 +7,11 @@
 - The physical descriptors are weighted CREST displacement, Hessian RMSF, Fukui+/−,
   neutral charge squared, and OpenFF LJ epsilon/sigma. This distribution reconstructs
   from their fixed numerical table; it does not recompute the physical calculations.
-- The [R fold-0 reference atom contributions](reference_R_ac.csv.gz) support the
-  [Ridge reconstruction notebook](../notebooks_for_sglt2/02_reconstruction.ipynb).
-  The [R and U training notebooks](../README.md#run-the-sglt2-case-study) retain
-  the selected architectures, objective coefficients, and fixed gradient scales.
+- The [R](reference_R_ac.csv.gz) and [U](reference_U_ac.csv.gz) fold-0 reference
+  atom contributions support the [reconstruction notebook](../notebooks_for_sglt2/02_reconstruction.ipynb).
+  It defaults to R. Set `ATOM_CONTRIBUTIONS_PATH` to
+  `sglt2_data/reference_U_ac.csv.gz` for U. The [training notebooks](../README.md#run-the-sglt2-case-study)
+  retain the selected architectures, objective coefficients, and fixed gradient scales.
   Exact retraining values may depend on the runtime.
 - **FreeSolv (optional validation example):** the upstream v0.52 snapshot has 642 molecules. Keep its bundled
   [README](../test_sample/input_data/freesolv/README.md), [license](../test_sample/input_data/freesolv/LICENSE), and
