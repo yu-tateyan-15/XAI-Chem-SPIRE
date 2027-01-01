@@ -134,16 +134,17 @@ def load_teacher_atom_contributions(
         teacher = teacher.rename(
             columns={
                 "source_row_index": "graph_id",
-                "graph_atom_index": "atom_idx",
                 "atom_contribution_raw": "atom_contribution",
                 "molecule_id": "teacher_molecule_id",
                 "smiles": "teacher_smiles",
                 "split": "teacher_split",
             }
         )
-        teacher["smiles_atom_index"] = _exact_index_series(
-            teacher["smiles_atom_index"],
-            name="smiles_atom_index",
+        # Descriptor atom_idx follows input SMILES order, even when graph nodes were permuted.
+        teacher["atom_idx"] = teacher["smiles_atom_index"]
+        teacher["graph_atom_index"] = _exact_index_series(
+            teacher["graph_atom_index"],
+            name="graph_atom_index",
             minimum=0,
         )
     if "fold" in teacher.columns:
@@ -178,12 +179,12 @@ def load_teacher_atom_contributions(
     if schema == "modeling_atom_contributions_v1":
         for graph_id, group in teacher.groupby("graph_id", sort=False):
             expected_indices = np.arange(len(group), dtype=np.int64)
-            if not np.array_equal(np.sort(group["atom_idx"].to_numpy()), expected_indices):
+            if not np.array_equal(np.sort(group["graph_atom_index"].to_numpy()), expected_indices):
                 raise ValueError(
                     f"Teacher graph_atom_index is not a complete permutation for graph_id={graph_id}."
                 )
             if not np.array_equal(
-                np.sort(group["smiles_atom_index"].to_numpy()), expected_indices
+                np.sort(group["atom_idx"].to_numpy()), expected_indices
             ):
                 raise ValueError(
                     f"Teacher smiles_atom_index is not a complete permutation for graph_id={graph_id}."

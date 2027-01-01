@@ -1,12 +1,18 @@
 """Regression tests for graph identity, training-only scaling and fragment gradients."""
 
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 import pandas as pd
 import torch
+
+# The benchmark uses the same graph, fold and loss implementations as SGLT2.
 from test_sample.benchmark_folds import stage_a_grid
+from test_sample import stage_b
+from xai_chem.reconstruction import load_teacher_atom_contributions
 from xai_chem import brics, chemistry, graphs, mmp, results, training
 from xai_chem.config import TrainingConfig
 from xai_chem.dataset import DataConfig
@@ -54,6 +60,44 @@ class AtomContributionTest(TestCase):
         self.assertEqual(len(candidates), 10)
         self.assertEqual({c.fragment_positive_weight for c in candidates}, {0.})
         self.assertEqual(u.fragment_positive_weight, 1.)
+
+    def test_stage_b_cannot_replace_validation_rows(self):
+        # Stage B must reject a proposed validation molecule from the training split.
+        root = Path(".")
+        cfg = TrainingConfig(DataConfig(root, root, root, root), root, root, "cpu")
+        reference = dict(epochs=150, mmp_weight=.47, mmp_core_weight=.59,
+                         mmp_difference_weight=.41, fragment_frequency_weight=.214,
+                         fragment_consistency_weight=.026)
+
+        @dataclass
+        class Split:
+            config: TrainingConfig
+            validation_rows: tuple = (2,)
+            device: torch.device = torch.device("cpu")
+
+        with patch.object(training, "_prepare_fold", return_value=Split(cfg)), \
+                patch.object(stage_b, "_measure", return_value=(cfg.loss_gradient_scaling, None)) as measure:
+            with self.assertRaisesRegex(ValueError, "validation rows"):
+                stage_b.prepare_stage_b(cfg, None, (1,), reference)
+            measure.assert_not_called()
+
+    def test_ridge_joins_teacher_in_smiles_order(self):
+        # Graph order O-C-C and SMILES order C-C-O give different atom keys.
+        teacher = pd.DataFrame({
+            "source_row_index": [0, 0, 0], "molecule_id": ["mol"] * 3,
+            "smiles": ["CCO"] * 3, "split": ["validation"] * 3,
+            "graph_atom_index": [0, 1, 2], "smiles_atom_index": [2, 1, 0],
+            "atom_contribution_raw": [-0.7, 0.1, 0.3],
+        })
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "atoms.csv"
+            teacher.to_csv(path, index=False)
+            scores = load_teacher_atom_contributions(path).sort_values("atom_idx")
+            self.assertEqual(scores.atom_contribution.tolist(), [0.3, 0.1, -0.7])
+            teacher["graph_atom_index"] = [0, 0, 2]
+            teacher.to_csv(path, index=False)
+            with self.assertRaisesRegex(ValueError, "graph_atom_index"):
+                load_teacher_atom_contributions(path)
 
     def test_disabled_positive_term_has_no_gradient(self):
         # A nonzero recorded diagnostic must not influence the benchmark objective.

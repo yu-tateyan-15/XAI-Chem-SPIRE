@@ -110,8 +110,9 @@ def prepare_stage_b(stage_a, raw_dataset, validation_rows, sglt2_r):
     )
     tr.seed_training_runtime(config.seed, deterministic_cudnn=True)
     fold = tr._prepare_fold(config, raw_dataset=raw_dataset)
-    # Calibration must respect the partition used by the prediction-only model.
-    fold = replace(fold, validation_rows=tuple(validation_rows))
+    # Calibration and model selection must use the same rows as the prediction-only model.
+    if fold.validation_rows != tuple(validation_rows):
+        raise ValueError("Stage B validation rows differ from the prepared fold")
     with torch.random.fork_rng(devices=[fold.device] if fold.device.type == "cuda" else []):
         scaling, batches = _measure(fold)
     calibrated = replace(config, loss_gradient_scaling=scaling)
