@@ -793,11 +793,12 @@ def plot_atom_contribution_grid(
 def plot_reconstruction_yy(
     target: Sequence[float], prediction: Sequence[float], *, unit_label: str, title: str,
     axis: Any | None = None,
+    limits: tuple[float, float] | None = None,
 ) -> tuple[Any, pd.DataFrame]:
     """Use the project parity style for an explicitly in-sample surrogate fit."""
     scores = _regression_metrics(target, prediction)
     values = pd.DataFrame({"target_raw": target, "prediction_raw": prediction})
-    lower, upper = _parity_limits(values, None)
+    lower, upper = _parity_limits(values, limits)
     if axis is None:
         figure, axis = plt.subplots(figsize=(8.0, 8.0))
     else:
@@ -866,8 +867,9 @@ def plot_pair_descriptor_maps(
     top_descriptors: Sequence[str],
     symmetric_limit: float,
     unit_label: str,
+    condition_label: str = "R",
 ) -> tuple[Any, pd.DataFrame]:
-    """Show R ACs and two raw descriptors in a 2-molecule by 3-map panel.
+    """Show atom contributions and two raw descriptors for both molecules in a pair.
 
     Descriptor halos cover every heavy atom, including the shared MMP core.
     Each descriptor uses its supplied-table raw range for both molecules, with the
@@ -892,7 +894,7 @@ def plot_pair_descriptor_maps(
         )
         axes[row, 0].imshow(decode_and_trim_png(record["image"], white_threshold=0.996, pad_px=1))
         axes[row, 0].set_title(
-            f"R · {'AB'[row]} · row {source_row}\n"
+            f"{condition_label} · {'AB'[row]} · row {source_row}\n"
             f"Pred: {record['prediction_raw']:.2f} | True: {record['target_raw']:.2f} | "
             f"Err: {record['error_raw']:+.2f}", fontsize=10,
         )
