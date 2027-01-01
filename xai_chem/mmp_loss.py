@@ -709,10 +709,13 @@ def _canonical_valid_match(
     params = Chem.SubstructMatchParameters()
     params.uniquify = False
     params.useChirality = True
-    params.maxMatches = _MAX_SUBSTRUCTURE_MATCHES
+    # Two unlabelled attachment sites can match in either order. The independent
+    # check on the isotope-labelled core below still limits the actual orbit.
+    orders = 2 if len(dummy_indices) == 2 else 1
+    params.maxMatches = orders * (_MAX_SUBSTRUCTURE_MATCHES - 1) + 1
     params.setExtraFinalCheck(matches_partition)
     matches = molecule.GetSubstructMatches(query, params)
-    if len(matches) >= _MAX_SUBSTRUCTURE_MATCHES:
+    if len(matches) >= params.maxMatches:
         raise ValueError(
             f"MMP pair {pair_id} endpoint {endpoint} exceeded the match cap "
             "within the declared partition"

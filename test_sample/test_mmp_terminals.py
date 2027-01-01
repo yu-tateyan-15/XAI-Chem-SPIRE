@@ -82,6 +82,20 @@ class TerminalMappingTest(TestCase):
             )
         self.assertEqual((match, count), ((3, 2, 1, 0), 1))
 
+    def test_two_attachment_orders_share_one_labelled_mapping(self):
+        # Swapping the ends doubles the wildcard hits but leaves one labelled core orbit.
+        molecule = Chem.MolFromSmiles("CCCCCC")
+        labelled, query, core, dummy = mmp_loss._common_core_queries("[1*]CC.[2*]CC", pair_id=1)
+        self.assertEqual(len(labelled.GetSubstructMatches(labelled, uniquify=False)), 1)
+        with patch.object(mmp_loss, "_MAX_SUBSTRUCTURE_MATCHES", 2):
+            match, count = mmp_loss._canonical_valid_match(
+                molecule, query, core_query_indices=core, dummy_indices=dummy,
+                declared_core=frozenset({0, 1, 4, 5}), declared_attachment=frozenset({2, 3}),
+                pair_id=1, endpoint="i",
+            )
+        self.assertEqual(count, 2)
+        self.assertCountEqual((match[j] for j in dummy), [2, 3])
+
     def test_limit_still_rejects_a_truncated_orbit(self):
         # Exchanging the three methyl groups gives six valid mappings at a single site.
         molecule = Chem.MolFromSmiles("OC(C)(C)C")
