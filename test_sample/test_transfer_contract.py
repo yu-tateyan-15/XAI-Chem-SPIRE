@@ -1,6 +1,6 @@
 """Regression tests for graph identity, training-only scaling and fragment gradients."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -12,7 +12,7 @@ import torch
 # The benchmark uses the same graph, fold and loss implementations as SGLT2.
 from test_sample.benchmark_folds import stage_a_grid
 from test_sample import stage_b
-from xai_chem.reconstruction import load_teacher_atom_contributions
+from xai_chem.reconstruction import fit_pair, load_teacher_atom_contributions
 from xai_chem import brics, chemistry, graphs, mmp, results, training
 from xai_chem.config import TrainingConfig
 from xai_chem.dataset import DataConfig
@@ -157,6 +157,53 @@ class AtomContributionTest(TestCase):
         del record.training_config["backbone_residual"]
         with self.assertRaisesRegex(ValueError, "backbone_residual"):
             results.assert_completed_result_matches_config(record, settings)
+
+    def test_reuse_rejects_other_inputs(self):
+        # A valid result must still belong to the requested dataset and preprocessing.
+        root = Path("study")
+        data = DataConfig(root, root, root, root)
+        cfg = TrainingConfig(data, root, root, "cpu")
+        result = results.CompletedFoldResults(root, {}, cfg.as_dict(), {}, pd.DataFrame(),
+                                              pd.DataFrame(), pd.DataFrame(), root)
+        other = Path("elsewhere")
+        for change in ({"data": replace(data, target_column="logS")},
+                       {"data": replace(data, fold_csv=other)},
+                       {"data": replace(data, representation_cache=other)},
+                       {"mmp_csv": other}, {"fragment_cache": other}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, next(iter(change))):
+                results.assert_completed_result_matches_config(result, replace(cfg, **change))
+        results.assert_completed_result_matches_config(result, replace(cfg, output_dir=other))
+
+    def test_unknown_selection_cannot_choose_final_epoch(self):
+        root = Path(".")
+        with self.assertRaisesRegex(ValueError, "checkpoint_selection"):
+            TrainingConfig(DataConfig(root, root, root, root), root, root, "cpu",
+                           checkpoint_selection="best_validaton")
+
+    def test_architecture_name_cannot_mislabel_a_fit(self):
+        root = Path(".")
+        with self.assertRaisesRegex(ValueError, "architecture_contract"):
+            TrainingConfig(DataConfig(root, root, root, root), root, root, "cpu",
+                           architecture_contract="unknown")
+
+    def test_ridge_retains_the_complete_changed_region(self):
+        pair = pd.Series(dict(pair_id=1, context_id="K", molecule_a="A", molecule_b="B"))
+        data = pd.DataFrame(dict(context_id="K", molecule_id=["A","A","B","B"],
+                                 atom_symbol="C", atom_idx=[0,1,0,1], fixed=1.,
+                                 varying=[1.,2.,3.,2.], atom_contribution=[1.,-3.,-.5,-.2]))
+        features = ("fixed", "varying")
+        fit = fit_pair(pair, data, features=features)
+        self.assertAlmostEqual(fit.metrics.iloc[-1].observed_delta, 1.3)
+        # Dropping A's second atom would reverse the sign of B minus A.
+        for column in ("varying", "atom_contribution"):
+            damaged = data.copy()
+            damaged.loc[1, column] = float("nan")
+            with self.assertRaisesRegex(ValueError, "finite"):
+                fit_pair(pair, damaged, features=features)
+        self.assertEqual(fit.scaling.set_index("descriptor").at["fixed", "pair_sd"], 0.)
+        constant = fit_pair(pair, data.assign(atom_contribution=0.25), features=features)
+        self.assertTrue(constant.scaling.target_pair_sd.eq(0.).all())
+        self.assertTrue(constant.atoms.prediction.eq(.25).all())
 
     def test_ambiguous_or_nonfinite_result(self):
         # A duplicate weight or an overflow must be caught at the JSON boundary.

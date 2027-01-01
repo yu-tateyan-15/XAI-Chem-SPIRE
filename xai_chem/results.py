@@ -59,7 +59,9 @@ def assert_completed_result_matches_config(
 ) -> None:
     """Compare only the scientific settings needed for matched reuse."""
 
+    # Fold rows, target identity and chemical constraints must match before reusing a run.
     scientific_fields = (
+        "data", "mmp_csv", "fragment_cache", "expected_mmp_core_mapping_method",
         "architecture_contract", "atom_bias", "backbone_name",
         "backbone_normalization", "backbone_residual", "bond_feature_dim",
         "checkpoint_selection", "dropout", "early_stopping_patience",
@@ -143,8 +145,7 @@ def load_completed_fold_results(
 
     root = Path(result_dir).expanduser().resolve()
     (root / "COMPLETE").read_text(encoding="ascii")
-    # Production optimization and training outputs use two schema-v2 names.
-    # Exactly one file remains the unambiguous results record.
+    # Optimization and training use different filenames. Select exactly one result record.
     record_paths = [
         root / filename
         for filename in _RESULT_RECORD_FILENAMES

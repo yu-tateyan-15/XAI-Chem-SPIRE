@@ -242,19 +242,21 @@ def fit_pair(
         atom_rows["context_id"].eq(str(pair["context_id"]))
         & atom_rows["molecule_id"].isin([molecule_a, molecule_b])
     ].copy()
-    data = data.dropna(subset=[*features, "atom_contribution"])
     if set(data["molecule_id"].astype(str)) != {molecule_a, molecule_b}:
         raise ValueError(f"Both endpoints are required for pair_id={int(pair['pair_id'])}.")
     data["endpoint"] = np.where(data["molecule_id"].eq(molecule_a), "A", "B")
 
     x = data[list(features)].to_numpy(dtype=float)
     y = data["atom_contribution"].to_numpy(dtype=float)
+    # Omitting an atom changes the signed fragment sum and can reverse the pair difference.
+    if not np.isfinite(x).all() or not np.isfinite(y).all():
+        raise ValueError(f"All changed atoms require finite descriptors and contributions for pair_id={pair['pair_id']}")
     x_scaler = StandardScaler().fit(x)
     x_scaled = x_scaler.transform(x)
     y_mean = float(np.mean(y))
-    y_scale = float(np.std(y))
-    if y_scale < 1.0e-12:
-        y_scale = 1.0
+    # A constant target has zero SD. Only the divisor is replaced by one.
+    y_sd = float(np.std(y))
+    y_scale = 1.0 if y_sd < 1.0e-12 else y_sd
     if alpha < 0.0:
         raise ValueError("alpha must be non-negative.")
     y_scaled = (y - y_mean) / y_scale
@@ -378,11 +380,13 @@ def fit_pair(
         {
             "descriptor": list(features),
             "pair_mean": x_scaler.mean_,
-            "pair_sd": x_scaler.scale_,
+            "pair_sd": np.sqrt(x_scaler.var_),
+            "descriptor_divisor": x_scaler.scale_,
         }
     )
     scaling["target_pair_mean"] = y_mean
-    scaling["target_pair_sd"] = y_scale
+    scaling["target_pair_sd"] = y_sd
+    scaling["target_divisor"] = y_scale
     scaling["model_kind"] = "ridge"
     scaling["alpha"] = float(alpha)
     scaling["n_original_atoms"] = len(data)

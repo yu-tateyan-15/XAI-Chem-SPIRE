@@ -13,6 +13,7 @@ from .dataset import DataConfig
 XAI_CHEM_ROOT = Path(__file__).resolve().parents[1]
 
 
+TRAINING_ARCHITECTURE = "gated_residual_tanh_v1"
 MMP_CORE_MAPPING_METHOD = (
     "rdkit_canonical_fragment_smiles_atom_output_order_v1"
 )
@@ -21,6 +22,7 @@ MMP_CORE_MAPPING_METHOD = (
 DEFAULT_CHEMBL3884_260729_MMP_CSV = XAI_CHEM_ROOT / "notebooks_for_sglt2/output/sglt2/training_mmp.csv"
 
 
+# These counts apply only to the released SGLT2 folds and their original pair list.
 CHECKED_CHEMBL3884_260729_FOLD_CONTRACTS = {
     0: {
         "expected_train_rows": 1005,
@@ -55,6 +57,7 @@ CHECKED_CHEMBL3884_260729_FOLD_CONTRACTS = {
 }
 
 
+# This separate full-objective example does not define the selected SGLT2 R and U runs.
 CHECKED_FULL_OBJECTIVE_SETTINGS = {
     "optimization_mode": "full_objective",
     "checkpoint_selection": "fixed_final_epoch",
@@ -158,8 +161,7 @@ def serialize_output_path(path: Path | str) -> tuple[str, str]:
 
     resolved = Path(path).expanduser().resolve()
     root = XAI_CHEM_ROOT.resolve()
-    # NOTE: CONTRACT in=path: absolute path under XAI_CHEM_ROOT is canonicalized
-    #       fail-fast if path is outside project root
+    # Keep the distinction visible so a production run can reject external inputs.
     if resolved.is_relative_to(root):
         return resolved.relative_to(root).as_posix(), "XAI_CHEM_ROOT_relative"
     return str(resolved), "external_absolute"
@@ -224,7 +226,7 @@ class TrainingConfig:
     use_edge_features: bool = True
     backbone_residual: bool = False
     backbone_normalization: str = "layernorm"
-    architecture_contract: str = "gated_residual_tanh_v1"
+    architecture_contract: str = TRAINING_ARCHITECTURE
     readout_hidden_dim: int | None = None
     readout_num_layers: int | None = None
     atom_bias: bool = True
@@ -244,7 +246,12 @@ class TrainingConfig:
 
     def __post_init__(self) -> None:
         """Reject only settings that would silently change or invalidate the objective."""
-        # NOTE: The Notebook caller owns type, range, path, and schema contracts.
+        # Only the versioned checkpoint reader constructs earlier architectures.
+        if self.architecture_contract != TRAINING_ARCHITECTURE:
+            raise ValueError(f"Unknown training architecture_contract: {self.architecture_contract}")
+        if self.checkpoint_selection not in {"best_validation", "fixed_final_epoch"}:
+            raise ValueError(f"Unknown checkpoint_selection: {self.checkpoint_selection}")
+        # NOTE: CONTRACT The caller supplies paths and dataset-specific fold counts.
         finite_values = (
             self.learning_rate,
             self.weight_decay,

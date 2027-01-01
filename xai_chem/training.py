@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from rdkit import rdBase
 import torch
 from torch import Tensor
 from torch.nn import functional as F
@@ -421,7 +422,7 @@ def _checkpoint_selection_criterion(config: TrainingConfig) -> str:
     """Resolve the existing checkpoint rule without changing its metric."""
 
     # NOTE: The Notebook supplies one of the two declared selection modes.
-    if config.checkpoint_selection != "best_validation":
+    if config.checkpoint_selection == "fixed_final_epoch":
         return _FINAL_EPOCH_CRITERION
     if config.early_stopping_patience is not None:
         return _VALIDATION_R2_CRITERION
@@ -2163,7 +2164,7 @@ def load_fold_checkpoint(
     *,
     device: str,
 ) -> LoadedFoldCheckpoint:
-    """Load a strict selected-fold checkpoint without compatibility fallback."""
+    """Read the declared checkpoint schema. Versions 2 and 3 require the original GELU layers."""
 
     path = Path(checkpoint_path)
     resolved_device = _resolve_device(device)
@@ -2586,7 +2587,8 @@ def _provenance_payload(
                 "pandas": _package_version("pandas"),
                 "torch": _package_version("torch"),
                 "torch-geometric": _package_version("torch-geometric"),
-                "rdkit": _package_version("rdkit"),
+                # Report the chemistry library in use when distributions share an environment.
+                "rdkit": rdBase.rdkitVersion,
             },
             "data_loader_num_workers": 0,
             "cudnn_benchmark": bool(torch.backends.cudnn.benchmark),
