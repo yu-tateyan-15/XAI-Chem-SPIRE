@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 import math
+from array import array
 from collections import Counter, defaultdict
 from itertools import combinations
 from pathlib import Path
@@ -616,12 +617,16 @@ def build_mmp_pairs(
     max_cut_bonds: int,
     min_core_atoms: int,
     prefilter: MMPSubsetConfig | None = None,
+    raw_indices: array | None = None,
 ) -> tuple[list[dict], dict[str, dict], list[dict], Counter]:
     """Pair molecules sharing a fragment core within the same document group.
 
     With a prefilter, avoid mapping pairs already excluded by the same subset
     rules. The IDs still count the unscreened pairs. Apply select_pair_records
     to the survivors to check all rules and choose one representative.
+
+    For coverage, supply an empty array("I"). Its triples store the two input
+    rows and cut count in pair ID order, before any training filter.
     """
 
     stats: Counter = Counter()
@@ -671,6 +676,9 @@ def build_mmp_pairs(
                 continue
             seen_pair_keys.add(uniqueness_key)
 
+            # Store only the endpoints and cut class, even for millions of discarded mappings.
+            if raw_indices is not None:
+                raw_indices.extend(uniqueness_key[:3])
             pair_id = len(seen_pair_keys) - 1
             delta_pic50 = float(frag_i["pIC50"]) - float(frag_j["pIC50"])
             core_fraction_min = float(min(float(frag_i["core_fraction"]), float(frag_j["core_fraction"])))
