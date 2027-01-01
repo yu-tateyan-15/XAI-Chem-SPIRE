@@ -4,17 +4,7 @@
 import numpy as np
 
 # Use the same prediction-gap definitions across datasets.
-from xai_chem import wisp
-
-
-def wisp_metrics(pairs):
-    """Keep the defined WISP metrics when, for instance, every target gap is +1."""
-    if pairs.observed_gap.nunique() > 1:
-        return wisp.summarize_official_wisp_metrics(pairs)
-    # A constant class difference has no Pearson correlation. Keep the other four metrics.
-    summary = wisp.summarize_prediction_metrics(pairs)
-    summary["whole_to_observed_pearson_r_squared"] = np.nan
-    return summary
+from xai_chem.wisp import summarize_official_wisp_metrics as wisp_metrics
 
 
 def reference_ranks(atoms, score, sign):

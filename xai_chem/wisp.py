@@ -67,7 +67,10 @@ def build_wisp_pair_table(mmp, predictions, atoms, *, split):
 
 
 def _pearson_r_squared(left, right):
-    """Keep an undefined correlation explicit rather than reporting zero."""
+    """Leave only this correlation undefined if either series is constant."""
+    # Exact constants such as 0.1 can have residual variance after mean subtraction.
+    if np.ptp(np.asarray(left)) == 0 or np.ptp(np.asarray(right)) == 0:
+        return float("nan")
     value = float(np.corrcoef(left, right)[0, 1] ** 2)
     if not np.isfinite(value):
         raise ValueError("WISP Pearson correlation is undefined")
@@ -75,7 +78,7 @@ def _pearson_r_squared(left, right):
 
 
 def summarize_prediction_metrics(pairs):
-    """Compute the four metrics that remain defined for a constant observed gap."""
+    """Compute four metrics independent of the observed differences."""
     columns = ["prediction_gap", "observed_gap", "whole_attribution_gap",
                "variable_attribution_gap", "constant_attribution_gap"]
     if len(pairs) < 2 or not np.isfinite(pairs[columns].to_numpy()).all():
@@ -94,7 +97,7 @@ def summarize_prediction_metrics(pairs):
 
 
 def summarize_official_wisp_metrics(pairs):
-    """Report all five WISP metrics when the observed differences vary."""
+    """Report the five WISP metrics and mark undefined correlations as missing."""
     summary = summarize_prediction_metrics(pairs)
     summary["whole_to_observed_pearson_r_squared"] = _pearson_r_squared(
         pairs.observed_gap, pairs.whole_attribution_gap

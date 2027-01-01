@@ -238,6 +238,32 @@ class AtomContributionTest(TestCase):
         with self.assertRaisesRegex(ValueError, "finite"):
             wisp_metrics(pairs.assign(prediction_gap=[float("nan"), 0., 1.]))
 
+    def test_constant_wisp_columns_do_not_hide_other_metrics(self):
+        # Repeated decimals can have a tiny nonzero sample SD from rounding.
+        table = pd.DataFrame(dict(
+            observed_gap=[-1., 0., 1.], prediction_gap=[-2., 0., 2.],
+            whole_attribution_gap=[-3., 0., 3.], variable_attribution_gap=[-1., 0., 1.],
+            constant_attribution_gap=[1., 0., -1.],
+        ))
+        dependencies = {
+            "whole_to_prediction_pearson_r_squared": {"whole_attribution_gap", "prediction_gap"},
+            "variable_to_prediction_pearson_r_squared": {"variable_attribution_gap", "prediction_gap"},
+            "whole_to_observed_pearson_r_squared": {"whole_attribution_gap", "observed_gap"},
+        }
+        for column in table:
+            for constant in (0.1, 1.):
+                with self.subTest(column=column, constant=constant):
+                    metrics = wisp_metrics(table.assign(**{column: constant}))
+                    self.assertEqual(metrics["n_pairs_evaluated"], 3)
+                    for metric, inputs in dependencies.items():
+                        if column in inputs:
+                            self.assertTrue(pd.isna(metrics[metric]))
+                        else:
+                            self.assertAlmostEqual(metrics[metric], 1.)
+                    expected_sd = 0. if column == "constant_attribution_gap" else (2 / 3)**.5
+                    self.assertAlmostEqual(metrics["constant_attribution_gap_std"], expected_sd)
+                    self.assertFalse(pd.isna(metrics["variable_to_prediction_direction_accuracy"]))
+
     def test_ambiguous_or_nonfinite_result(self):
         # A duplicate weight or an overflow must be caught at the JSON boundary.
         with TemporaryDirectory() as folder:
