@@ -650,8 +650,14 @@ def build_mmp_pairs(
     max_cuts: int,
     max_cut_bonds: int,
     min_core_atoms: int,
+    prefilter: MMPSubsetConfig | None = None,
 ) -> tuple[list[dict], dict[str, dict], list[dict], Counter]:
-    """Pair molecules sharing a fragment core within the same document group."""
+    """Pair molecules sharing a fragment core within the same document group.
+
+    With a prefilter, avoid mapping pairs already excluded by the same subset
+    rules. The IDs still count the unscreened pairs. Apply select_pair_records
+    to the survivors to check all rules and choose one representative.
+    """
 
     stats: Counter = Counter()
     fragment_records: list[dict] = []
@@ -700,9 +706,26 @@ def build_mmp_pairs(
                 continue
             seen_pair_keys.add(uniqueness_key)
 
-            fp_similarity = float(DataStructs.TanimotoSimilarity(frag_i["fingerprint"], frag_j["fingerprint"]))
+            pair_id = len(seen_pair_keys) - 1
             delta_pic50 = float(frag_i["pIC50"]) - float(frag_j["pIC50"])
             core_fraction_min = float(min(float(frag_i["core_fraction"]), float(frag_j["core_fraction"])))
+            if prefilter is not None:
+                if abs(delta_pic50) < prefilter.min_abs_delta_pic50:
+                    continue
+                if cut_count == 2:
+                    if core_fraction_min <= prefilter.min_double_cut_core_fraction:
+                        continue
+                    if (frag_i["variable_atom_count"] + frag_j["variable_atom_count"]
+                            > prefilter.max_double_cut_diff_total_count):
+                        continue
+                    if prefilter.require_double_cut_two_attachments and any(
+                        len(frag[field]) != 2 for frag in (frag_i, frag_j)
+                        for field in ("attachment_core_atoms", "attachment_variable_atoms")
+                    ):
+                        continue
+            fp_similarity = float(DataStructs.TanimotoSimilarity(frag_i["fingerprint"], frag_j["fingerprint"]))
+            if prefilter is not None and fp_similarity < prefilter.min_fingerprint_similarity:
+                continue
             core_fraction_mean = float((float(frag_i["core_fraction"]) + float(frag_j["core_fraction"])) / 2.0)
             pair_key = build_fragment_pair_key(
                 frag_i["row_idx"],
@@ -712,7 +735,6 @@ def build_mmp_pairs(
                 variable_i_smiles=str(frag_i["variable_smiles"]),
                 variable_j_smiles=str(frag_j["variable_smiles"]),
             )
-            pair_id = int(len(pair_records))
             mmp_class = "single_cut" if int(cut_count) == 1 else "double_cut"
             canonical_isomeric_smiles_i = str(frag_i["canonical_isomeric_smiles"])
             canonical_isomeric_smiles_j = str(frag_j["canonical_isomeric_smiles"])
@@ -820,6 +842,8 @@ def build_mmp_pairs(
                     "core_smiles": str(core_smiles),
                 }
     stats["fragment_records_total"] = int(len(fragment_records))
+    if prefilter is not None:
+        stats["pairs_before_screening"] = len(seen_pair_keys)
     stats["pair_records_total"] = int(len(pair_records))
     return pair_records, pair_metrics, fragment_records, stats
 
