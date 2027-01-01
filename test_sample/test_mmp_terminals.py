@@ -5,8 +5,11 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+# Construct small molecules with known attachment orders.
 import pandas as pd
 from rdkit import Chem
+
+# Check generated mappings independently of the selection code.
 from xai_chem import mmp, mmp_loss
 
 
@@ -45,6 +48,20 @@ class TerminalMappingTest(TestCase):
             )
             report = mmp_loss.validate_mmp_source_chemistry(records, sources)
         self.assertEqual(report["validated_source_pair_count"], 1)
+
+    def test_graph_identity_is_not_inferred_from_a_filename(self):
+        row = dict(index=7, cid="one", Smiles="CO", pIC50=1., document_chembl_ids="series")
+        filename = "graph_007.pt"
+        options = dict(morgan_radius=2, morgan_nbits=2048)
+        a, _ = mmp.build_dataset_entries([row], [dict(molecule_id=7, file=filename)], **options)
+        b, _ = mmp.build_dataset_entries([row], [dict(molecule_id=7, filename=filename)], **options)
+        self.assertEqual(a[0]["graph_file"], b[0]["graph_file"])
+        with self.assertRaisesRegex(KeyError, "molecule_id"):
+            mmp.build_dataset_entries([row], [dict(file=filename)], **options)
+        with self.assertRaisesRegex(ValueError, "graph filename"):
+            mmp.build_dataset_entries(
+                [row], [dict(molecule_id=7, file=filename, filename="graph_008.pt")], **options
+            )
 
     def test_single_cut(self):
         self.check_mapping(("Cc1ccccc1", "Oc1ccccc1"), "[1*]c1ccccc1")

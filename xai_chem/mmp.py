@@ -10,11 +10,15 @@ from collections import Counter, defaultdict
 from itertools import combinations
 from pathlib import Path
 from typing import Iterable, Sequence
-from rdkit import Chem, DataStructs
-from rdkit.Chem import rdFingerprintGenerator
-from .io import exact_integer
 from dataclasses import dataclass
 from functools import lru_cache
+
+# Generate candidate cuts and compare Morgan fingerprints in RDKit.
+from rdkit import Chem, DataStructs
+from rdkit.Chem import rdFingerprintGenerator
+
+# Keep graph and pair identifiers exact when reading numeric tables.
+from .io import exact_integer
 
 
 DEFAULT_RDMMPA_PATTERN = "[#6+0;!$(*=,#[!#6])]!@!=!#[*]"
@@ -30,23 +34,19 @@ def normalize_text(value: object) -> str:
     return "" if text.lower() in {"", "nan", "none"} else text
 
 
+def _graph_filename(record: dict) -> str:
+    """Accept graph manifests and explicit file records without guessing a molecular identity."""
+    if "file" in record and "filename" in record and record["file"] != record["filename"]:
+        raise ValueError("Conflicting graph filename fields")
+    return normalize_text(record["file"] if "file" in record else record["filename"])
+
+
 def load_graph_meta(path: Path) -> list[dict]:
     """Read the graph IDs that link molecular structures to the stored atom order."""
     with path.open("r", encoding="utf-8") as fp:
         meta = json.load(fp)
     if isinstance(meta, dict):
-        records = meta.get("graphs")
-        if not isinstance(records, list):
-            raise TypeError(
-                f"Expected graph manifest records at {path}:graphs"
-            )
-        return [
-            {
-                **record,
-                "file": record.get("file", record.get("filename", "")),
-            }
-            for record in records
-        ]
+        return [dict(record, file=_graph_filename(record)) for record in meta["graphs"]]
     if isinstance(meta, list):
         return meta
     raise TypeError(f"Expected graph meta list or manifest, got {type(meta)}")
@@ -89,35 +89,23 @@ def build_dataset_entries(
 ) -> tuple[list[dict], Counter]:
     """Bind molecular graphs, target values and document groups before fragmentation."""
 
-    graph_meta_by_filename: dict[str, dict] = {}
+    # NOTE: CONTRACT Bind rows by molecule_id. The two source formats use cid/number and file/filename.
+    graph_files: set[str] = set()
     graph_meta_by_molecule_id: dict[int, dict] = {}
     for meta_index, graph_row in enumerate(graph_meta):
-        if not isinstance(graph_row, dict):
-            raise TypeError(f"graph_meta[{meta_index}] must be a dictionary")
-        graph_file = normalize_text(
-            graph_row.get("file", graph_row.get("filename"))
-        )
+        graph_file = _graph_filename(graph_row)
         if not graph_file:
             raise ValueError(f"graph_meta[{meta_index}] is missing required file")
-        if graph_file in graph_meta_by_filename:
+        if graph_file in graph_files:
             raise ValueError(
                 f"Duplicate graph metadata filename: {graph_file}"
             )
-        graph_meta_by_filename[graph_file] = graph_row
-        raw_molecule_id = graph_row.get("molecule_id")
-        if raw_molecule_id is None:
-            stem_digits = Path(graph_file).stem.removeprefix("graph_")
-            raw_molecule_id = stem_digits if stem_digits.isdigit() else None
-        if raw_molecule_id is not None:
-            molecule_id = exact_integer(
-                raw_molecule_id,
-                name=f"graph_meta[{meta_index}] molecule_id",
-            )
-            if molecule_id in graph_meta_by_molecule_id:
-                raise ValueError(
-                    f"Duplicate graph metadata molecule_id: {molecule_id}"
-                )
-            graph_meta_by_molecule_id[molecule_id] = graph_row
+        graph_files.add(graph_file)
+        # File numbering can change after filtering. The graph table owns the molecular ID.
+        molecule_id = exact_integer(graph_row["molecule_id"], name=f"graph_meta[{meta_index}] molecule_id")
+        if molecule_id in graph_meta_by_molecule_id:
+            raise ValueError(f"Duplicate graph metadata molecule_id: {molecule_id}")
+        graph_meta_by_molecule_id[molecule_id] = graph_row
 
     generator = rdFingerprintGenerator.GetMorganGenerator(
         radius=int(morgan_radius),
@@ -130,8 +118,6 @@ def build_dataset_entries(
     for row_idx, row in enumerate(dataset_rows):
         stats["rows_seen"] += 1
         context = f"dataset_rows[{row_idx}]"
-        if not isinstance(row, dict):
-            raise TypeError(f"{context} must be a dictionary")
         if "index" not in row or row["index"] is None:
             raise ValueError(f"{context} is missing required index")
         dataset_index = exact_integer(
@@ -142,10 +128,9 @@ def build_dataset_entries(
             raise ValueError(f"{context} duplicates dataset index {dataset_index}")
         dataset_indices.add(dataset_index)
 
-        molecule_id = normalize_text(row.get("cid") or row.get("number"))
+        molecule_id = normalize_text(row["cid"] if "cid" in row else row["number"])
         document_text = normalize_text(
-            row.get("document_chembl_ids")
-            or row.get("Document ChEMBL ID")
+            row["document_chembl_ids"] if "document_chembl_ids" in row else row["Document ChEMBL ID"]
         )
         document_ids = tuple(
             dict.fromkeys(
@@ -172,9 +157,7 @@ def build_dataset_entries(
                 f"{context} has no graph metadata for molecule_id "
                 f"{dataset_index}"
             )
-        graph_file = normalize_text(
-            graph_row.get("file", graph_row.get("filename"))
-        )
+        graph_file = _graph_filename(graph_row)
         used_graph_files.add(graph_file)
         graph_source_number = normalize_text(graph_row.get("source_number"))
         if graph_source_number and graph_source_number != molecule_id:
@@ -214,7 +197,7 @@ def build_dataset_entries(
         stats["document_memberships"] += len(document_ids)
         if len(document_ids) > 1:
             stats["multi_document_molecules"] += 1
-    unused_graph_files = sorted(set(graph_meta_by_filename) - used_graph_files)
+    unused_graph_files = sorted(graph_files - used_graph_files)
     if unused_graph_files:
         raise ValueError(
             "Graph metadata contains no matching dataset row: "
@@ -940,7 +923,7 @@ class MMPSubsetConfig:
 
 
 def parse_mmp_classes(value: str) -> tuple[str, ...]:
-    """Parse a comma-separated MMP class list while preserving legacy single values."""
+    """Use the named MMP class or classes when screening eligible transformations."""
     classes = tuple(part.strip() for part in str(value).split(",") if part.strip())
     if not classes:
         raise ValueError("primary_mmp_class must contain at least one MMP class.")
@@ -1361,17 +1344,13 @@ def _reconstruct_side(
             f"pair {record['pair_id']} side {side}: source SMILES mismatch"
         )
     dataset_molecule_id = str(
-        dataset_row.get("cid") or dataset_row.get("number") or ""
+        dataset_row["cid"] if "cid" in dataset_row else dataset_row["number"]
     ).strip()
     if str(record[molecule_key]) != dataset_molecule_id:
         raise ValueError(
             f"pair {record['pair_id']} side {side}: molecule id mismatch"
         )
-    graph_file = str(
-        graph_meta_row.get("file")
-        or graph_meta_row.get("filename")
-        or ""
-    ).strip()
+    graph_file = _graph_filename(graph_meta_row)
     if str(record[graph_key]) != graph_file:
         raise ValueError(
             f"pair {record['pair_id']} side {side}: graph filename mismatch"

@@ -2,11 +2,13 @@
 
 from unittest import TestCase
 
+# Exercise selection before and after early screening.
 from xai_chem import mmp
 
 
 class ScreenedPairsTest(TestCase):
     def test_identical_selected_records(self):
+        # Include ties and both cut types. Early filtering must preserve the final representative.
         smiles = [
             "Cc1ccccc1", "Fc1ccccc1", "Clc1ccccc1", "Oc1ccccc1",
             "c1ccccc1CCc1ccccc1", "c1ccccc1CNc1ccccc1", "c1ccccc1CCOc1ccccc1",

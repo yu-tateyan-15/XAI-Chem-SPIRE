@@ -15,11 +15,13 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any
 
+# Store atom embeddings alongside molecule and atom indices.
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 from rdkit import Chem
 
+# Validate the graph-to-encoder permutation before writing or reusing an embedding.
 from .chemistry import (
     AtomRepresentation, AtomRepresentationProvider, InputProvenance, MoleculeInput,
     _freeze_metadata, heavy_atom_numbers_from_smiles, molecule_input_from_graph,
@@ -1010,7 +1012,7 @@ def _validate_loaded_bundle(bundle: RepresentationBundle) -> None:
         arrays[COORDINATE_FILENAME] = coordinates
     for filename, array in arrays.items():
         record = outputs[filename]
-        if tuple(record.get("shape", ())) != tuple(array.shape):
+        if tuple(record["shape"]) != tuple(array.shape):
             raise CacheValidationError(f"manifest shape mismatch for {filename}")
         if record.get("dtype") != str(array.dtype):
             raise CacheValidationError(f"manifest dtype mismatch for {filename}")
@@ -1149,7 +1151,7 @@ def _validate_open_bundle_structure(bundle: RepresentationBundle) -> None:
         arrays[COORDINATE_FILENAME] = bundle.coordinates
     for filename, array in arrays.items():
         record = outputs[filename]
-        if tuple(record.get("shape", ())) != tuple(array.shape):
+        if tuple(record["shape"]) != tuple(array.shape):
             raise CacheValidationError(f"cache shape mismatch for {filename}")
         if record.get("dtype") != str(array.dtype):
             raise CacheValidationError(f"cache dtype mismatch for {filename}")
@@ -1314,7 +1316,7 @@ def build_or_reuse_cache(
 
 
 EXPLICIT_HYDROGEN_EXCLUSION = (
-    "explicit H/D/T is absent from Uni-Mol2 heavy-atom nodes"
+    "explicit H/D/T is excluded from the heavy-atom graph"
 )
 
 
@@ -1441,7 +1443,7 @@ def load_molecule_inputs_with_provenance(
             continue
         if has_explicit_hydrogen:
             raise ValueError(
-                "Dataset contains explicit H/D/T; active Uni-Mol2 extraction "
+                "Dataset contains explicit H/D/T. Heavy-atom extraction "
                 "requires a recorded exclusion policy"
             )
 
