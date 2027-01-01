@@ -3,8 +3,10 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 import pandas as pd
+from rdkit import Chem
 from xai_chem import mmp, mmp_loss
 
 
@@ -66,3 +68,28 @@ class TerminalMappingTest(TestCase):
         self.check_mapping(("Oc1ccc([C@H]2CC[C@H](CC(=O)O)CC2)cc1",
                             "O=C(O)C[C@H]1CC[C@H](CCC)CC1"),
                            "[1*][C@H]1CC[C@H](CC(=O)O)CC1")
+
+    def test_match_limit_counts_only_the_declared_partition(self):
+        # Many positions match the query, but only one corresponds to this cut.
+        molecule = Chem.MolFromSmiles("CCCCCCCC")
+        _, query, core, dummy = mmp_loss._common_core_queries("[1*]CCC", pair_id=1)
+        self.assertGreater(len(molecule.GetSubstructMatches(query, uniquify=False)), 3)
+        with patch.object(mmp_loss, "_MAX_SUBSTRUCTURE_MATCHES", 3):
+            match, count = mmp_loss._canonical_valid_match(
+                molecule, query, core_query_indices=core, dummy_indices=dummy,
+                declared_core=frozenset({0, 1, 2}), declared_attachment=frozenset({3}),
+                pair_id=1, endpoint="i",
+            )
+        self.assertEqual((match, count), ((3, 2, 1, 0), 1))
+
+    def test_limit_still_rejects_a_truncated_orbit(self):
+        # Exchanging the three methyl groups gives six valid mappings at a single site.
+        molecule = Chem.MolFromSmiles("OC(C)(C)C")
+        _, query, core, dummy = mmp_loss._common_core_queries("[1*]C(C)(C)C", pair_id=1)
+        with patch.object(mmp_loss, "_MAX_SUBSTRUCTURE_MATCHES", 3):
+            with self.assertRaisesRegex(ValueError, "cap"):
+                mmp_loss._canonical_valid_match(
+                    molecule, query, core_query_indices=core, dummy_indices=dummy,
+                    declared_core=frozenset({1, 2, 3, 4}), declared_attachment=frozenset({0}),
+                    pair_id=1, endpoint="i",
+                )

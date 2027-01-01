@@ -699,25 +699,25 @@ def _canonical_valid_match(
 ) -> tuple[tuple[int, ...], int]:
     """Select the canonical chemically valid match among core automorphisms."""
 
-    raw_matches = molecule.GetSubstructMatches(
-        query,
-        uniquify=False,
-        useChirality=True,
-        maxMatches=_MAX_SUBSTRUCTURE_MATCHES,
-    )
-    if len(raw_matches) >= _MAX_SUBSTRUCTURE_MATCHES:
-        raise ValueError(
-            f"MMP pair {pair_id} endpoint {endpoint} exceeded the explicit "
-            "substructure-match cap"
+    # Repeated groups elsewhere in the molecule must not consume the cap for this cut.
+    def matches_partition(_mol, match):
+        return (
+            frozenset(match[i] for i in dummy_indices) == declared_attachment
+            and frozenset(match[i] for i in core_query_indices) == declared_core
         )
-    valid = {
-        tuple(int(atom) for atom in match)
-        for match in raw_matches
-        if frozenset(match[index] for index in core_query_indices)
-        == declared_core
-        and frozenset(match[index] for index in dummy_indices)
-        == declared_attachment
-    }
+
+    params = Chem.SubstructMatchParameters()
+    params.uniquify = False
+    params.useChirality = True
+    params.maxMatches = _MAX_SUBSTRUCTURE_MATCHES
+    params.setExtraFinalCheck(matches_partition)
+    matches = molecule.GetSubstructMatches(query, params)
+    if len(matches) >= _MAX_SUBSTRUCTURE_MATCHES:
+        raise ValueError(
+            f"MMP pair {pair_id} endpoint {endpoint} exceeded the match cap "
+            "within the declared partition"
+        )
+    valid = set(matches)
     if not valid:
         raise ValueError(
             f"MMP pair {pair_id} endpoint {endpoint} has no exact shared-core "
