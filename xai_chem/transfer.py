@@ -97,9 +97,9 @@ def build_regression_mmp(
 
 
 def measure_ac_constraints(results, raw_dataset, mmp_path: Path, *, split: str) -> dict:
-    """Measure identical four-component losses on either model's saved raw ACs."""
+    """Evaluate the four diagnostic losses on the stored scaled atom contributions."""
     from .training import load_fold_checkpoint
-    from .mmp_loss import load_mmp_pair_records
+    from .mmp_loss import pair_records_from_table
     from .mmp_loss import compute_mmp_pair_loss
     from .fragment_loss import build_fragment_frequency_spec
     from .fragment_loss import compute_fragment_frequency_loss
@@ -114,9 +114,10 @@ def measure_ac_constraints(results, raw_dataset, mmp_path: Path, *, split: str) 
         for row, atoms in selected.groupby("source_row_index")
     }
     rows = set(contributions)
-    records = load_mmp_pair_records(mmp_path)
+    table = pd.read_csv(mmp_path)
+    records = pair_records_from_table(table)
     mapping = load_mmp_atom_mapping_sources(
-        pd.read_csv(mmp_path), records,
+        table, records,
         expected_mapping_method=results.training_config["expected_mmp_core_mapping_method"],
     )
     pairs = tuple(record for record in records if record.i_id in rows and record.j_id in rows)

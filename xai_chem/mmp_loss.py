@@ -124,9 +124,17 @@ def load_mmp_pair_records(
     *,
     train_row_ids: Iterable[int] | None = None,
 ) -> tuple[MMPPairRecord, ...]:
-    """Parse every row, then retain pairs whose two endpoints are train rows."""
+    """Read a saved MMP table with the same column inference used during training."""
+    return pair_records_from_table(pd.read_csv(path), train_row_ids=train_row_ids)
 
-    table = pd.read_csv(path)
+
+def pair_records_from_table(
+    table: pd.DataFrame,
+    *,
+    train_row_ids: Iterable[int] | None = None,
+) -> tuple[MMPPairRecord, ...]:
+    """Validate every mapping before retaining pairs with both endpoints in the training rows."""
+
     required = {
         "pair_id",
         "i_id",
@@ -1146,6 +1154,8 @@ def reconstruct_mmp_graph_records(
                 "choice; it does not assert physically identical atomic "
                 "contributions across symmetry-related sites"
             ),
+            # A wildcard double cut permits both endpoint orders before isotope labels are checked.
             "substructure_match_fail_closed_cap": _MAX_SUBSTRUCTURE_MATCHES,
+            "double_cut_wildcard_fail_closed_cap": 2 * (_MAX_SUBSTRUCTURE_MATCHES - 1) + 1,
         },
     )

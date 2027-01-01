@@ -34,7 +34,7 @@ from .fragment_loss import (
 from .io import exact_integer, write_json
 from .mmp_loss import (
     MMPPairRecord, compute_mmp_pair_loss, iter_pair_batches, load_mmp_atom_mapping_sources,
-    load_mmp_pair_records, reconstruct_mmp_graph_records, validate_mmp_source_chemistry,
+    pair_records_from_table, reconstruct_mmp_graph_records, validate_mmp_source_chemistry,
 )
 from .model import BackboneConfig, CachedRepresentationPredictor, reconstruct_affine, validate_affine_additivity
 from .scaling import AffineLabelScaler, fit_label_scaler
@@ -528,6 +528,7 @@ def _validate_mmp_output_metadata(
 def _validate_mmp_source_rows(
     frame: pd.DataFrame,
     mmp_csv: Path,
+    table: pd.DataFrame,
     records: Sequence[MMPPairRecord],
     *,
     smiles_column: str,
@@ -541,7 +542,6 @@ def _validate_mmp_source_rows(
     require_versioned_metadata: bool,
 ) -> Mapping[str, Any]:
     """Match molecule IDs, structures and observed differences to the input table."""
-    table = pd.read_csv(mmp_csv)
     output_check = _validate_mmp_output_metadata(
         mmp_csv,
         table,
@@ -993,11 +993,13 @@ def _prepare_fold(
     else:
         fragment_spec = None
 
-    all_mmp_records = load_mmp_pair_records(mmp_csv)
+    # Use one snapshot for row validation, candidate parsing and atom correspondence.
     mmp_table = pd.read_csv(mmp_csv)
+    all_mmp_records = pair_records_from_table(mmp_table)
     mmp_mapping_check = _validate_mmp_source_rows(
         frame,
         mmp_csv,
+        mmp_table,
         all_mmp_records,
         smiles_column=config.data.smiles_column,
         target_column=config.data.target_column,

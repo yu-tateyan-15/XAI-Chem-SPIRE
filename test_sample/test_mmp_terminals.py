@@ -37,8 +37,11 @@ class TerminalMappingTest(TestCase):
             path = Path(temp) / "mapped.csv"
             mmp.save_pair_table_csv(path, fixed)
             records = mmp_loss.load_mmp_pair_records(path)
+            # The in-memory training path and explicit file reader must agree atom by atom.
+            table = pd.read_csv(path)
+            self.assertEqual(mmp_loss.pair_records_from_table(table), records)
             sources = mmp_loss.load_mmp_atom_mapping_sources(
-                pd.read_csv(path), records, expected_mapping_method=mmp.CORE_MAPPING_METHOD
+                table, records, expected_mapping_method=mmp.CORE_MAPPING_METHOD
             )
             report = mmp_loss.validate_mmp_source_chemistry(records, sources)
         self.assertEqual(report["validated_source_pair_count"], 1)
