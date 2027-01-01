@@ -6,7 +6,8 @@ from unittest import TestCase
 
 import pandas as pd
 import torch
-from xai_chem import brics, chemistry, graphs, mmp, results
+from test_sample.benchmark_folds import stage_a_grid
+from xai_chem import brics, chemistry, graphs, mmp, results, training
 from xai_chem.config import TrainingConfig
 from xai_chem.dataset import DataConfig
 from xai_chem.representations import load_molecule_inputs_with_provenance
@@ -43,6 +44,28 @@ class AtomContributionTest(TestCase):
         self.assertEqual(scaler.inverse_transform([-1., 1.]).tolist(), [1., 5.])
         with self.assertRaises(ValueError):
             fit_label_scaler([2., 2., 1000.], [0, 1], mode="standard")
+
+    def test_benchmark_grid_removes_the_positive_term(self):
+        # The SGLT2 U file retains an inactive internal weight of one.
+        root = Path(".")
+        data = DataConfig(root, root, root, root)
+        u = TrainingConfig(data, root, root, "cpu", mmp_weight=0., fragment_frequency_weight=0.)
+        candidates = stage_a_grid(u)
+        self.assertEqual(len(candidates), 10)
+        self.assertEqual({c.fragment_positive_weight for c in candidates}, {0.})
+        self.assertEqual(u.fragment_positive_weight, 1.)
+
+    def test_disabled_positive_term_has_no_gradient(self):
+        # A nonzero recorded diagnostic must not influence the benchmark objective.
+        root = Path(".")
+        data = DataConfig(root, root, root, root)
+        cfg = TrainingConfig(data, root, root, "cpu", fragment_positive_weight=0.,
+                             fragment_consistency_weight=.026, fragment_frequency_weight=.214)
+        p, c = torch.tensor(7., requires_grad=True), torch.tensor(.25, requires_grad=True)
+        loss = cfg.fragment_frequency_weight * training._scaled_fragment_objective(cfg, p, c)
+        dp, dc = torch.autograd.grad(loss, (p, c))
+        self.assertEqual(dp.item(), 0.)
+        self.assertAlmostEqual(dc.item(), .214 * .026)
 
     def test_consistency_with_positivity_disabled(self):
         # A repeated motif contributes the population variance of its two occurrence means.

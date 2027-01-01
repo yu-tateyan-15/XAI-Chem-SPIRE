@@ -16,7 +16,8 @@ def stage_a_grid(reference):
     lr, wd = reference.learning_rate, reference.weight_decay
     # Cross three rates with three decay settings and include one higher rate.
     values = list(product((1e-4, lr, 4e-4), (1e-4, wd, 1e-2))) + [(8e-4, wd)]
-    return [replace(reference, learning_rate=rate, weight_decay=decay,
+    # SGLT2 U masks this term via the group weight. Record zero explicitly on all eight benchmarks.
+    return [replace(reference, learning_rate=rate, weight_decay=decay, fragment_positive_weight=0.0,
                     output_dir=reference.output_dir / f"A{i}")
             for i, (rate, decay) in enumerate(values)]
 
