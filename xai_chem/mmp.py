@@ -1578,6 +1578,42 @@ def _reconstruct_side(
     return fragment_record, candidate_count
 
 
+def _order_equivalent_terminals(record: dict, mol_i: Chem.Mol, mol_j: Chem.Mol) -> None:
+    """Align an identical pair of retained ends with the training validator.
+
+    This runs on a copy after representative selection. Reversing the labels on
+    the two cuts does not change either set of retained or variable atoms.
+    """
+    if record["cut_count"] != 2:
+        return
+    left, _, right = record["core_smiles"].partition(".")
+    if left.replace("[1*]", "[*]") != right.replace("[2*]", "[*]"):
+        return
+
+    for side, mol in (("i", mol_i), ("j", mol_j)):
+        ranks = Chem.CanonicalRankAtoms(
+            mol, breakTies=True, includeChirality=True, includeIsotopes=True,
+        )
+        cuts = _cut_combo(record, side, mol)
+        core = set(record[f"core_{side}"])
+        first, second = (a if a in core else b for _, a, b in cuts)
+        if ranks[first] < ranks[second]:
+            continue
+        for key in (f"cut_bond_indices_{side}", f"cut_atom_pairs_{side}"):
+            record[key] = record[key][::-1]
+        record[f"variable_{side}_smiles"] = next(
+            part["smiles"] for part in _fragment_components(mol, cuts[::-1])
+            if part["original_atoms"] == record[f"diff_{side}"]
+        )
+
+    var_i, var_j = record["variable_i_smiles"], record["variable_j_smiles"]
+    record["mmp_transform"] = f"{var_i}>>{var_j}"
+    record["pair_key"] = build_fragment_pair_key(
+        record["i_id"], record["j_id"], cut_count=2, core_smiles=record["core_smiles"],
+        variable_i_smiles=var_i, variable_j_smiles=var_j,
+    )
+
+
 def _correct_records(
     pair_records: Sequence[dict],
     *,
@@ -1628,6 +1664,7 @@ def _correct_records(
         if original_mismatches:
             audit["original_pairs_with_element_mismatch"] += 1
 
+        _order_equivalent_terminals(record, mol_i, mol_j)
         frag_i, candidate_i = _reconstruct_side(
             record,
             side="i",
