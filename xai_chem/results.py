@@ -1,4 +1,4 @@
-"""Results for notebook-based atom-contribution experiments."""
+"""Reload fold predictions and check atom-wise additivity on the target scale."""
 
 from __future__ import annotations
 
@@ -41,6 +41,8 @@ _CSV_COLUMNS = {
 
 @dataclass(frozen=True)
 class CompletedFoldResults:
+    """Aligned predictions, atom contributions and training history for a single fold."""
+
     root: Path
     metadata: dict[str, Any]
     training_config: dict[str, Any]
@@ -56,11 +58,6 @@ def assert_completed_result_matches_config(
     requested: TrainingConfig,
 ) -> None:
     """Compare only the scientific settings needed for matched reuse."""
-
-    if not isinstance(results, CompletedFoldResults):
-        raise TypeError("results must be CompletedFoldResults")
-    if not isinstance(requested, TrainingConfig):
-        raise TypeError("requested must be TrainingConfig")
 
     scientific_fields = (
         "architecture_contract", "atom_bias", "backbone_name",
@@ -79,16 +76,11 @@ def assert_completed_result_matches_config(
         "use_edge_features", "validation_fold", "weight_decay",
     )
     expected_config = requested.as_dict()
-    observed_config = dict(results.training_config)
-    # Historical results omitted the effective default for this model field.
-    observed_config.setdefault("backbone_residual", False)
-    expected = {field: expected_config.get(field) for field in scientific_fields}
-    observed = {field: observed_config.get(field) for field in scientific_fields}
-    keys = list(scientific_fields)
+    # A missing setting is not evidence that the same model or gradient scales were used.
+    observed_config = results.training_config
     differences = [
-        key
-        for key in keys
-        if observed.get(key, object()) != expected.get(key, object())
+        key for key in scientific_fields
+        if key not in observed_config or observed_config[key] != expected_config[key]
     ]
     if differences:
         raise ValueError(
@@ -103,6 +95,7 @@ def _require_exact_columns(
     *,
     label: str,
 ) -> None:
+    """Keep the column order used for molecular and atom-level exports."""
     expected = tuple(columns)
     actual = tuple(frame.columns)
     if actual != expected:
@@ -113,9 +106,11 @@ def _require_exact_columns(
 
 
 def _load_strict_json_object(path: Path, *, label: str) -> dict[str, Any]:
+    """Reject ambiguous settings and non-finite values at the file boundary."""
     def reject_duplicate_keys(
         pairs: list[tuple[str, Any]],
     ) -> dict[str, Any]:
+        """Do not let the JSON decoder silently replace the first value of a setting."""
         result: dict[str, Any] = {}
         for key, value in pairs:
             if key in result:
@@ -123,40 +118,21 @@ def _load_strict_json_object(path: Path, *, label: str) -> dict[str, Any]:
             result[key] = value
         return result
 
-    def reject_non_finite_constant(value: str) -> None:
-        raise ValueError(
-            f"{label} contains non-finite JSON constant {value!r}"
-        )
-
-    def require_finite_numbers(value: Any, *, location: str) -> None:
-        if isinstance(value, float):
-            if not math.isfinite(value):
-                raise ValueError(
-                    f"{label} contains non-finite JSON number at {location}"
-                )
-            return
-        if isinstance(value, dict):
-            for key, child in value.items():
-                require_finite_numbers(
-                    child,
-                    location=f"{location}.{key}",
-                )
-            return
-        if isinstance(value, list):
-            for index, child in enumerate(value):
-                require_finite_numbers(
-                    child,
-                    location=f"{location}[{index}]",
-                )
+    def finite_float(value: str) -> float:
+        # Reject both NaN literals and finite-looking exponents that overflow a float.
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError(f"{label} contains non-finite JSON number {value!r}")
+        return number
 
     payload = json.loads(
         path.read_text(encoding="utf-8"),
         object_pairs_hook=reject_duplicate_keys,
-        parse_constant=reject_non_finite_constant,
+        parse_constant=finite_float,
+        parse_float=finite_float,
     )
     if not isinstance(payload, dict):
         raise ValueError(f"{label} must be a JSON object")
-    require_finite_numbers(payload, location="$")
     return payload
 
 

@@ -2,21 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-import numpy as np
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+
+import numpy as np
 import pandas as pd
 from rdkit import Chem
-from .io import exact_integer
-from .io import exact_integers
-from dataclasses import dataclass
-from typing import Sequence
 from scipy.stats import pearsonr, spearmanr
 from sklearn.linear_model import Ridge
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.preprocessing import StandardScaler
-import json
-from typing import Mapping, Sequence
+
+from .io import exact_integer, exact_integers
 
 
 def raw_regression_metrics(
@@ -74,12 +73,13 @@ def align_descriptors_to_dataset(
     return aligned
 
 
-def _atom_scope_datasets_exact_index_series(
+def _exact_index_series(
     values: pd.Series,
     *,
     name: str,
     minimum: int,
 ) -> pd.Series:
+    # Fractional IDs would silently attach descriptors to a different atom after truncation.
     validated = exact_integers(values.tolist(), name=name, minimum=minimum)
     return pd.Series(validated, index=values.index, dtype=np.int64)
 
@@ -141,13 +141,13 @@ def load_teacher_atom_contributions(
                 "split": "teacher_split",
             }
         )
-        teacher["smiles_atom_index"] = _atom_scope_datasets_exact_index_series(
+        teacher["smiles_atom_index"] = _exact_index_series(
             teacher["smiles_atom_index"],
             name="smiles_atom_index",
             minimum=0,
         )
     if "fold" in teacher.columns:
-        fold_values = _atom_scope_datasets_exact_index_series(
+        fold_values = _exact_index_series(
             teacher["fold"],
             name="fold",
             minimum=0,
@@ -159,7 +159,7 @@ def load_teacher_atom_contributions(
             raise ValueError(f"Teacher table has no rows for fold={teacher_fold}.")
 
     for column in ("graph_id", "atom_idx"):
-        teacher[column] = _atom_scope_datasets_exact_index_series(
+        teacher[column] = _exact_index_series(
             teacher[column],
             name=column,
             minimum=0,
@@ -194,6 +194,8 @@ def load_teacher_atom_contributions(
 
 @dataclass(frozen=True)
 class PairFitResult:
+    """One local surrogate, including atom predictions and signed descriptor effects."""
+
     pair: pd.Series
     atoms: pd.DataFrame
     endpoints: pd.DataFrame
@@ -427,30 +429,19 @@ class AllMmpFitResult:
 
 
 def _parse_indices(value: object) -> tuple[int, ...]:
-    if isinstance(value, (list, tuple, np.ndarray)):
-        return exact_integers(value, name="atom_indices", minimum=0)
-    if value is None:
-        return ()
-    parsed = json.loads(str(value))
-    if not isinstance(parsed, list):
-        raise ValueError("atom_indices JSON must contain an array")
-    return exact_integers(parsed, name="atom_indices", minimum=0)
+    """Parse the changed atoms without interpreting a missing mapping as an empty fragment."""
 
-
-def _all_mmp_fidelity_exact_index_series(
-    values: pd.Series,
-    *,
-    name: str,
-    minimum: int,
-) -> pd.Series:
-    validated = exact_integers(values.tolist(), name=name, minimum=minimum)
-    return pd.Series(validated, index=values.index, dtype=np.int64)
+    indices = json.loads(value) if isinstance(value, str) else value
+    if not isinstance(indices, (list, tuple, np.ndarray)):
+        raise ValueError("atom_indices must be an array")
+    return exact_integers(indices, name="atom_indices", minimum=0)
 
 
 def _validated_atom_keys(atoms: pd.DataFrame) -> pd.DataFrame:
+    # Use the same zero-based key for the teacher contributions and descriptors.
     validated = atoms.copy()
     for column in ("graph_id", "atom_idx"):
-        validated[column] = _all_mmp_fidelity_exact_index_series(
+        validated[column] = _exact_index_series(
             validated[column],
             name=column,
             minimum=0,
@@ -477,7 +468,7 @@ def load_mmp_inputs(
     if mmp["pair_id"].duplicated().any():
         raise ValueError("MMP table contains duplicate pair_id values.")
     for column in ("i_id", "j_id"):
-        mmp[column] = _all_mmp_fidelity_exact_index_series(mmp[column], name=column, minimum=0)
+        mmp[column] = _exact_index_series(mmp[column], name=column, minimum=0)
 
     descriptor_columns = [
         "molecule_id",
@@ -489,12 +480,12 @@ def load_mmp_inputs(
     if "smiles" in pd.read_csv(descriptor_path, nrows=0).columns:
         descriptor_columns.append("smiles")
     atoms = pd.read_csv(descriptor_path, usecols=descriptor_columns)
-    atoms["input_index"] = _all_mmp_fidelity_exact_index_series(
+    atoms["input_index"] = _exact_index_series(
         atoms["input_index"],
         name="input_index",
         minimum=1,
     )
-    atoms["atom_idx"] = _all_mmp_fidelity_exact_index_series(
+    atoms["atom_idx"] = _exact_index_series(
         atoms["atom_idx"],
         name="atom_idx",
         minimum=0,
@@ -604,6 +595,7 @@ def _pair_atom_rows(
     pair: pd.Series,
     atom_lookup: pd.DataFrame,
 ) -> pd.DataFrame:
+    # Retain the A-to-B orientation for every atom and every reported effect.
     keys_a, keys_b = _pair_keys(pair)
     blocks: list[pd.DataFrame] = []
     for endpoint, molecule_id, keys in (
@@ -624,6 +616,7 @@ def _raw_pair_feature_row(
     *,
     descriptors: Sequence[str],
 ) -> dict[str, object]:
+    # Sum the raw contributions on the variable region of each endpoint before subtraction.
     by_endpoint = atom_rows.groupby("endpoint", sort=True)
     teacher_sum = by_endpoint["atom_contribution"].sum()
     row: dict[str, object] = {

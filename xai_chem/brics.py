@@ -1,4 +1,4 @@
-"""Brics for notebook-based atom-contribution experiments."""
+"""Build graph-aligned BRICS occurrences for fold-specific fragment penalties."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Sequence
 import numpy as np
 import pandas as pd
-import torch
+from .io import load_pyg_data
 from .fragment_loss import BRICS_CACHE_SCHEMA_VERSION
 from .fragment_loss import brics_fragments_for_smiles
 
@@ -36,37 +36,17 @@ def load_graph_fragment_inputs(
 
     dataset_path = Path(dataset_csv)
     root = Path(graph_root)
-    if not dataset_path.is_file():
-        raise FileNotFoundError(f"Dataset CSV does not exist: {dataset_path}")
-    if not root.is_dir():
-        raise NotADirectoryError(f"Graph directory does not exist: {root}")
+    # The graph writer records the filename width and original molecular identifiers.
     frame = pd.read_csv(dataset_path)
-    required = {"index", "cid", "Smiles", "pIC50"}
-    missing = sorted(required - set(frame.columns))
-    if missing:
-        raise KeyError(f"Dataset CSV is missing columns: {missing}")
-    manifest_path = root / "manifest.json"
-    if not manifest_path.is_file():
-        raise FileNotFoundError(f"Graph manifest does not exist: {manifest_path}")
-    graph_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    filename_width = int(
-        graph_manifest.get(
-            "graph_filename_width",
-            max(3, len(str(int(frame["index"].max())))),
-        )
-    )
+    graph_manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    filename_width = int(graph_manifest["graph_filename_width"])
 
     items = []
     for source_row, row in frame.iterrows():
         molecule_id = int(row["index"])
         graph_path = root / f"graph_{molecule_id:0{filename_width}d}.pt"
-        if not graph_path.is_file():
-            raise FileNotFoundError(f"Missing graph file: {graph_path}")
-        graph = torch.load(
-            graph_path,
-            map_location="cpu",
-            weights_only=False,
-        )
+        graph = load_pyg_data(graph_path)
+        # Reindex BRICS atoms before aggregating scores in the graph representation.
         mapping = tuple(
             int(value)
             for value in graph.smiles_to_graph_atom_index.detach()

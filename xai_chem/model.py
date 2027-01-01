@@ -1,4 +1,4 @@
-"""Model for notebook-based atom-contribution experiments."""
+"""Transform frozen atom embeddings into additive contributions and molecular predictions."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from typing import Final
 import torch
 from torch import Tensor, nn
 from torch_geometric.nn import GATv2Conv, GCNConv, GraphNorm
-from torch import Tensor
 from numbers import Real
 from torch_geometric.nn import global_add_pool
 
@@ -104,13 +103,11 @@ class BackboneConfig:
     initial_residual_alpha: float = 0.5
 
     def __post_init__(self) -> None:
+        # Validate the architecture once, before allocating the trainable weights.
         _require_positive_int(self.input_dim, "input_dim")
         _require_positive_int(self.hidden_dim, "hidden_dim")
         _require_positive_int(self.num_layers, "num_layers")
-        if self.name not in _BACKBONE_SPECS:
-            raise ValueError(
-                f"Unknown backbone {self.name!r}; supported backbones: {', '.join(BACKBONE_NAMES)}"
-            )
+        spec = _get_backbone_spec(self.name)
         if not isinstance(self.dropout, (int, float)) or isinstance(
             self.dropout, bool
         ):
@@ -154,7 +151,6 @@ class BackboneConfig:
                 "minimum_residual_alpha <= value < 1"
             )
 
-        spec = _get_backbone_spec(self.name)
         if self.use_edge_features:
             if not spec.supports_edge_features:
                 raise ValueError(
@@ -172,17 +168,11 @@ class BackboneConfig:
                 f"Backbone {self.name!r} requires use_edge_features=True"
             )
 
-        if self.name in BACKBONE_NAMES:
-            if spec.supports_attention:
-                effective_heads = self.effective_heads
-                if self.hidden_dim % effective_heads != 0:
-                    raise ValueError(
-                        "hidden_dim must be divisible by the attention head count"
-                    )
-            elif self.heads is not None:
-                raise ValueError(
-                    "heads is only valid for an attention backbone"
-                )
+        if spec.supports_attention:
+            if self.hidden_dim % self.effective_heads:
+                raise ValueError("hidden_dim must be divisible by the attention head count")
+        elif self.heads is not None:
+            raise ValueError("heads is only valid for an attention backbone")
 
     @property
     def effective_heads(self) -> int:
@@ -207,6 +197,7 @@ def _resolve_conv_args(
     spec: _BackboneSpec,
     input_dim: int,
 ) -> dict[str, object]:
+    """Map a fixed output width to the constructor of the chosen PyG convolution."""
     if config.name in {"gin", "gine"}:
         kwargs: dict[str, object] = {
             "nn": _message_mlp(input_dim, config.hidden_dim),
@@ -231,8 +222,7 @@ def _resolve_conv_args(
             )
         if concat_default:
             kwargs[spec.out_channel_arg] = config.hidden_dim // heads
-        if spec.heads_arg is not None:
-            kwargs[spec.heads_arg] = heads
+        kwargs[spec.heads_arg] = heads
         if spec.concat_arg is not None:
             kwargs[spec.concat_arg] = concat_default
     if config.use_edge_features and spec.edge_dim_arg is not None:
@@ -256,6 +246,7 @@ def _validate_graph_inputs(
     batch_index: Tensor,
     edge_attr: Tensor | None,
 ) -> None:
+    """Check graph identity, edge channels and the numerical input to message passing."""
     if x.ndim != 2 or x.shape[1] != config.input_dim:
         raise ValueError(
             "cached_node_representations must have shape "
@@ -278,26 +269,10 @@ def _validate_graph_inputs(
         if int(edge_index.min()) < 0 or int(edge_index.max()) >= x.shape[0]:
             raise ValueError("edge_index contains an out-of-range node index")
 
-    if (
-        batch_index.ndim != 1
-        or batch_index.numel() != x.shape[0]
-        or batch_index.dtype != torch.long
-    ):
-        raise ValueError(
-            "batch_index must be a torch.long vector with one entry per node"
-        )
+    # Edges across molecules would leak features between predictions in a batch.
     if batch_index.device != x.device:
         raise ValueError("batch_index and node representations must share a device")
-    if torch.any(batch_index < 0):
-        raise ValueError("batch_index cannot contain negative graph indices")
-    graph_ids = torch.unique(batch_index, sorted=True)
-    expected_ids = torch.arange(
-        graph_ids.numel(),
-        device=batch_index.device,
-        dtype=batch_index.dtype,
-    )
-    if not torch.equal(graph_ids, expected_ids):
-        raise ValueError("batch_index graph ids must be contiguous from zero")
+    _validate_batch_index(batch_index, x.shape[0])
     if edge_index.numel() and torch.any(
         batch_index[edge_index[0]] != batch_index[edge_index[1]]
     ):
@@ -330,6 +305,7 @@ class PyGNodeBackbone(nn.Module):
     """Graph convolutions with mandatory gated skips for new training."""
 
     def __init__(self, config: BackboneConfig) -> None:
+        """Project the first layer from encoder width and keep subsequent node widths fixed."""
         super().__init__()
         self.config = config
         self.output_dim = config.hidden_dim
@@ -383,6 +359,7 @@ class PyGNodeBackbone(nn.Module):
         batch_index: Tensor,
         edge_attr: Tensor | None = None,
     ) -> Tensor:
+        """Mix bond messages with learned, layer-specific residual projections."""
         _validate_graph_inputs(
             self.config,
             x,
@@ -417,8 +394,6 @@ class PyGNodeBackbone(nn.Module):
 def build_backbone(config: BackboneConfig) -> PyGNodeBackbone:
     """Build one explicitly registered atom-level PyG backbone."""
 
-    if not isinstance(config, BackboneConfig):
-        raise TypeError("config must be a BackboneConfig")
     return PyGNodeBackbone(config)
 
 
@@ -450,6 +425,7 @@ LEGACY_READOUT_ACTIVATION_CONTRACT = "gelu_hidden_v1"
 
 
 def _validate_batch_index(batch_index: Tensor, num_nodes: int) -> int:
+    """Require one contiguous graph label per node before summing atom contributions."""
     if batch_index.ndim != 1 or batch_index.numel() != num_nodes:
         raise ValueError(
             "batch_index must be one-dimensional with one entry per node"
@@ -458,9 +434,7 @@ def _validate_batch_index(batch_index: Tensor, num_nodes: int) -> int:
         raise TypeError("batch_index must have dtype torch.long")
     if num_nodes == 0:
         raise ValueError("AtomSumReadout requires at least one node")
-    if torch.any(batch_index < 0):
-        raise ValueError("batch_index cannot contain negative graph indices")
-
+    # Comparing with the exact range rejects negative labels and gaps in one pass.
     graph_ids = torch.unique(batch_index, sorted=True)
     expected_ids = torch.arange(
         graph_ids.numel(),
@@ -494,15 +468,9 @@ class AtomSumReadout(nn.Module):
         activation_contract: str = ACTIVE_READOUT_ACTIVATION_CONTRACT,
     ) -> None:
         super().__init__()
-        if isinstance(input_dim, bool) or not isinstance(input_dim, int):
-            raise TypeError("input_dim must be an integer")
-        if input_dim <= 0:
-            raise ValueError("input_dim must be positive")
+        _require_positive_int(input_dim, "input_dim")
         if hidden_dim is not None:
-            if isinstance(hidden_dim, bool) or not isinstance(hidden_dim, int):
-                raise TypeError("hidden_dim must be an integer or None")
-            if hidden_dim <= 0:
-                raise ValueError("hidden_dim must be positive")
+            _require_positive_int(hidden_dim, "hidden_dim")
         if num_layers is None:
             num_layers = 1 if hidden_dim is None else 2
         if isinstance(num_layers, bool) or not isinstance(num_layers, int):
@@ -566,8 +534,6 @@ class AtomSumReadout(nn.Module):
             for module in self.atom_head.modules()
             if isinstance(module, nn.Linear)
         )[-1]
-        if not isinstance(output_layer, nn.Linear):
-            raise TypeError("AtomSumReadout output layer must be linear")
         nn.init.normal_(output_layer.weight, mean=0.0, std=std_value)
         if output_layer.bias is not None:
             nn.init.zeros_(output_layer.bias)
@@ -577,6 +543,7 @@ class AtomSumReadout(nn.Module):
         node_embeddings: Tensor,
         batch_index: Tensor,
     ) -> PredictionOutput:
+        """Sum signed atom scores separately for each molecule."""
         if node_embeddings.ndim != 2:
             raise ValueError("node_embeddings must have shape [num_nodes, dim]")
         if not torch.isfinite(node_embeddings).all():
@@ -605,6 +572,7 @@ def _as_finite_scalar(
     reference: Tensor,
     name: str,
 ) -> Tensor:
+    """Place a scaler parameter on the same device and precision as the prediction."""
     scalar = torch.as_tensor(
         value,
         device=reference.device,
@@ -758,6 +726,7 @@ class CachedRepresentationPredictor(nn.Module):
             ACTIVE_READOUT_ACTIVATION_CONTRACT
         ),
     ) -> None:
+        """Feed the frozen atom embeddings into the trainable graph layers and additive readout."""
         super().__init__()
         self.backbone_config = backbone_config
         self.backbone: PyGNodeBackbone = build_backbone(backbone_config)
@@ -776,6 +745,7 @@ class CachedRepresentationPredictor(nn.Module):
         batch_index: Tensor,
         edge_attr: Tensor | None = None,
     ) -> PredictionOutput:
+        """Pass cached atom features through message passing and additive readout."""
         node_embeddings = self.backbone(
             cached_node_representations,
             edge_index,

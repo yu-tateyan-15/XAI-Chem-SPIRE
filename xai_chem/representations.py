@@ -1,40 +1,31 @@
-"""Representations for notebook-based atom-contribution experiments."""
+"""Extract singleton CheMeleon states and retain the atom mapping for each graph."""
 
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
-from dataclasses import dataclass
-from importlib import metadata as importlib_metadata
-from typing import Any, Callable
-import numpy as np
-from rdkit import Chem
-from .chemistry import validate_representation_mapping
-from .chemistry import AtomRepresentation
-from .chemistry import MoleculeInput
 import csv
+import io
 import json
 import re
 import shutil
 import uuid
-from typing import Any, Mapping, Sequence
-from numpy.typing import NDArray
-from .io import write_json
-from .chemistry import heavy_atom_numbers_from_smiles
-from .chemistry import validate_representation_mapping
-from .chemistry import AtomRepresentation
-from .chemistry import AtomRepresentationProvider
-from .chemistry import InputProvenance
-from .chemistry import MoleculeInput
-from .chemistry import _freeze_metadata
-import io
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from importlib import metadata as importlib_metadata
+from pathlib import Path
+from typing import Any
+
+import numpy as np
 import pandas as pd
-from .io import load_pyg_data
-from .io import exact_integer
-from .chemistry import molecule_input_from_graph
-from .chemistry import InputProvenance
-from .chemistry import MoleculeInput
+from numpy.typing import NDArray
+from rdkit import Chem
+
+from .chemistry import (
+    AtomRepresentation, AtomRepresentationProvider, InputProvenance, MoleculeInput,
+    _freeze_metadata, heavy_atom_numbers_from_smiles, molecule_input_from_graph,
+    validate_representation_mapping,
+)
+from .io import exact_integer, load_pyg_data, write_json
 
 
 def sha256_file(path: Path | str) -> str:
@@ -116,11 +107,9 @@ class CheMeleonSingletonProvider:
         device: str = "cpu",
         runtime_factory: Callable[..., Any] | None = None,
     ) -> None:
+        """Identify the released encoder before extracting any atom states."""
         checkpoint = Path(checkpoint_path).expanduser().resolve()
-        if not checkpoint.is_file():
-            raise FileNotFoundError(
-                f"CheMeleon checkpoint does not exist: {checkpoint}"
-            )
+        # The encoder is an external model artifact. Verify its identity before loading weights.
         normalized_device = str(device).strip().lower()
         if normalized_device == "cuda":
             normalized_device = "cuda:0"
@@ -222,83 +211,27 @@ class CheMeleonSingletonProvider:
         return fingerprint
 
     def _build_official_runtime(self) -> _CheMeleonRuntime:
-        try:
-            from chemprop import featurizers, nn
-            from chemprop.data import BatchMolGraph
-        except ImportError as exc:
-            raise ImportError(
-                "CheMeleon extraction requires chemprop==2.2.0 and "
-                "Python >=3.11; install the optional dependency in an "
-                "isolated environment"
-            ) from exc
-        try:
-            chemprop_version = importlib_metadata.version("chemprop")
-        except importlib_metadata.PackageNotFoundError as exc:
-            raise ImportError(
-                "CheMeleon extraction requires chemprop==2.2.0 and "
-                "Python >=3.11"
-            ) from exc
+        """Load the frozen message-passing encoder before molecular pooling."""
+
+        import torch
+        from chemprop import featurizers, nn
+        from chemprop.data import BatchMolGraph
+
+        chemprop_version = importlib_metadata.version("chemprop")
         if chemprop_version != CHEMPROP_VERSION:
             raise ImportError(
                 "CheMeleon extraction requires exactly chemprop==2.2.0; "
                 f"found {chemprop_version!r}"
             )
 
-        import torch
-
-        if self.device == "cuda:0" and not torch.cuda.is_available():
-            raise RuntimeError(
-                "CUDA was requested for CheMeleon, but CUDA is unavailable"
-            )
-        try:
-            checkpoint = torch.load(
-                self.checkpoint_path,
-                map_location="cpu",
-                weights_only=True,
-            )
-        except TypeError as exc:
-            raise RuntimeError(
-                "secure weights-only checkpoint loading is required; use "
-                "a PyTorch version supporting weights_only=True"
-            ) from exc
-        if not isinstance(checkpoint, dict) or set(checkpoint) != {
-            "hyper_parameters",
-            "state_dict",
-        }:
-            raise ValueError(
-                "CheMeleon checkpoint must contain exactly "
-                "'hyper_parameters' and 'state_dict'"
-            )
+        # A different hidden size or featurizer would change the scientific inputs.
+        checkpoint = torch.load(self.checkpoint_path, map_location="cpu", weights_only=True)
         hyper_parameters = checkpoint["hyper_parameters"]
-        if (
-            not isinstance(hyper_parameters, dict)
-            or hyper_parameters != _OFFICIAL_HYPER_PARAMETERS
-        ):
-            raise ValueError(
-                "CheMeleon checkpoint hyper-parameters do not match the "
-                "approved 2048-dimensional D-MPNN"
-            )
-        state_dict = checkpoint["state_dict"]
-        if not isinstance(state_dict, dict):
-            raise ValueError(
-                "CheMeleon checkpoint state_dict must be a mapping"
-            )
+        if hyper_parameters != _OFFICIAL_HYPER_PARAMETERS:
+            raise ValueError("Expected the 2048-dimensional CheMeleon D-MPNN")
 
         encoder = nn.BondMessagePassing(**hyper_parameters)
-        try:
-            incompatible = encoder.load_state_dict(
-                state_dict, strict=True
-            )
-        except RuntimeError as exc:
-            raise ValueError(
-                f"CheMeleon checkpoint strict load failed: {exc}"
-            ) from exc
-        if incompatible.missing_keys or incompatible.unexpected_keys:
-            raise ValueError(
-                "CheMeleon checkpoint did not cover the encoder exactly: "
-                f"missing={list(incompatible.missing_keys)}, "
-                f"unexpected={list(incompatible.unexpected_keys)}"
-            )
+        encoder.load_state_dict(checkpoint["state_dict"], strict=True)
         featurizer = featurizers.SimpleMoleculeMolGraphFeaturizer()
         if (
             featurizer.atom_fdim != _OFFICIAL_HYPER_PARAMETERS["d_v"]
@@ -316,6 +249,7 @@ class CheMeleonSingletonProvider:
         )
 
     def _ensure_runtime(self) -> Any:
+        """Reuse the same encoder in evaluation mode for every molecule."""
         if self._runtime is not None:
             return self._runtime
         runtime = (
@@ -326,30 +260,8 @@ class CheMeleonSingletonProvider:
                 device=self.device,
             )
         )
-        for name in (
-            "featurizer",
-            "batch_mol_graph_factory",
-            "encoder",
-            "chemprop_version",
-        ):
-            if not hasattr(runtime, name):
-                raise TypeError(
-                    f"CheMeleon runtime must expose {name!r}"
-                )
-        if not callable(runtime.featurizer):
-            raise TypeError("CheMeleon featurizer must be callable")
-        if not callable(
-            getattr(runtime.featurizer, "atom_featurizer", None)
-        ):
-            raise TypeError(
-                "CheMeleon featurizer must expose the Chemprop 2.2.0 "
-                "atom_featurizer callable"
-            )
-        if not callable(runtime.batch_mol_graph_factory):
-            raise TypeError("CheMeleon batch graph factory must be callable")
-        if not callable(runtime.encoder):
-            raise TypeError("CheMeleon encoder must be callable")
-        if getattr(runtime.encoder, "output_dim", None) != CHEMELEON_ATOM_DIM:
+        # NOTE: CONTRACT a custom factory provides the same interface as _CheMeleonRuntime.
+        if runtime.encoder.output_dim != CHEMELEON_ATOM_DIM:
             raise ValueError("CheMeleon encoder output_dim must be 2048")
         runtime.encoder.eval()
         runtime.encoder.to(self.device)
@@ -358,6 +270,7 @@ class CheMeleonSingletonProvider:
 
     @staticmethod
     def _parse_heavy_atoms(molecule: MoleculeInput) -> Chem.Mol:
+        """Detect explicit hydrogen nodes before RDKit can discard their indices."""
         parser = Chem.SmilesParserParams()
         parser.removeHs = False
         parsed_with_hydrogens = Chem.MolFromSmiles(molecule.smiles, parser)
@@ -556,6 +469,7 @@ def _json_default(value: Any) -> Any:
 
 
 def _canonical_json(payload: Any) -> str:
+    """Use a stable ordering for the external data and encoder metadata."""
     return json.dumps(
         payload,
         sort_keys=True,
@@ -567,13 +481,9 @@ def _canonical_json(payload: Any) -> str:
 
 
 def _canonical_fingerprint(fingerprint: Mapping[str, Any]) -> dict[str, Any]:
-    if not isinstance(fingerprint, Mapping):
-        raise TypeError("provider fingerprint must be a mapping")
-    serialized = _canonical_json(dict(fingerprint))
-    decoded = json.loads(serialized)
-    if not isinstance(decoded, dict):
-        raise TypeError("provider fingerprint must serialize to a JSON object")
-    return decoded
+    """Normalize JSON containers before comparing the two encoder descriptions."""
+
+    return json.loads(_canonical_json(dict(fingerprint)))
 
 
 def _validate_singleton_extraction_policy(
@@ -596,6 +506,7 @@ def _validate_singleton_extraction_policy(
 def _validate_molecule_sequence(
     molecules: Sequence[MoleculeInput],
 ) -> tuple[MoleculeInput, ...]:
+    # Graph positions index contiguous slices of the atom embedding array.
     items = tuple(molecules)
     if not items:
         raise ValueError("at least one molecule is required")
@@ -673,6 +584,7 @@ class RepresentationBundle:
         return self.manifest
 
     def get(self, graph_idx: int) -> AtomRepresentation:
+        """Slice one molecule using the recorded boundaries and atom permutations."""
         if isinstance(graph_idx, bool) or not isinstance(
             graph_idx, (int, np.integer)
         ):
@@ -715,6 +627,7 @@ def _output_record(path: Path, array: np.ndarray) -> dict[str, Any]:
 def _provider_metadata_with_coordinate_digest(
     output: AtomRepresentation,
 ) -> dict[str, Any]:
+    """Bind any optional 3D coordinates to the returned atom order."""
     metadata = dict(output.metadata)
     if output.coordinates is None:
         if "returned_coordinate_sha256" in metadata:
@@ -740,6 +653,7 @@ def _write_molecules_csv(
     offsets: NDArray[np.int64],
     outputs: Sequence[AtomRepresentation],
 ) -> None:
+    """Store the atom offsets needed to retrieve one molecule from the contiguous arrays."""
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=MOLECULE_COLUMNS)
         writer.writeheader()
@@ -854,13 +768,13 @@ def _write_cache(
         if target.exists():
             raise FileExistsError(f"cache target appeared during build: {target}")
         temporary.rename(target)
-    except Exception:
+    finally:
         if temporary.exists():
             shutil.rmtree(temporary)
-        raise
 
 
 def _read_manifest(root: Path) -> dict[str, Any]:
+    """Read the declared array layout before opening the embedding files."""
     try:
         payload = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -873,6 +787,7 @@ def _read_manifest(root: Path) -> dict[str, Any]:
 def _manifest_output_records(
     manifest: Mapping[str, Any],
 ) -> Mapping[str, Any]:
+    """Match the recorded output names to the declared coordinate mode."""
     schema_version = manifest.get("schema_version")
     if schema_version == MANIFEST_SCHEMA_VERSION:
         if _HISTORICAL_MANIFEST_RECORDS_KEY in manifest:
@@ -896,6 +811,7 @@ def _manifest_output_records(
 
 
 def _verify_file_set_and_hashes(root: Path, manifest: Mapping[str, Any]) -> None:
+    """Check the integrity of the stored arrays before reusing a cache."""
     entries = tuple(root.iterdir())
     invalid_entries = [
         path.name for path in entries if path.is_symlink() or not path.is_file()
@@ -950,6 +866,7 @@ def _verify_file_set_and_hashes(root: Path, manifest: Mapping[str, Any]) -> None
 
 
 def _load_molecule_rows(path: Path) -> tuple[dict[str, Any], ...]:
+    """Read the mapping between dataset rows, graph IDs and array offsets."""
     try:
         with path.open("r", encoding="utf-8", newline="") as handle:
             reader = csv.DictReader(handle)
@@ -1005,24 +922,9 @@ def _validate_loaded_bundle(bundle: RepresentationBundle) -> None:
     coordinate_mode = manifest.get("coordinate_mode")
     if coordinate_mode not in {"none", "cartesian_3d"}:
         raise CacheValidationError("manifest coordinate_mode is invalid")
-    fingerprint = manifest.get("provider")
-    if not isinstance(fingerprint, Mapping):
-        raise CacheValidationError("manifest provider must be an object")
-    try:
-        canonical_fingerprint = _canonical_fingerprint(fingerprint)
-        _validate_singleton_extraction_policy(canonical_fingerprint)
-    except (TypeError, ValueError) as exc:
-        raise CacheValidationError(
-            f"manifest provider fingerprint is invalid: {exc}"
-        ) from exc
-    try:
-        input_provenance = InputProvenance.from_dict(
-            manifest.get("input_provenance")
-        )
-    except (TypeError, ValueError) as exc:
-        raise CacheValidationError(
-            f"manifest input provenance is invalid: {exc}"
-        ) from exc
+    canonical_fingerprint = _canonical_fingerprint(manifest["provider"])
+    _validate_singleton_extraction_policy(canonical_fingerprint)
+    input_provenance = InputProvenance.from_dict(manifest["input_provenance"])
 
     rows = bundle.molecule_rows
     n_molecules = len(rows)
@@ -1165,32 +1067,17 @@ def _validate_loaded_bundle(bundle: RepresentationBundle) -> None:
         smiles_to_graph_atom_index[
             bundle.encoder_atom_index[start:stop]
         ] = bundle.graph_atom_index[start:stop]
-        try:
-            reconstructed_molecules.append(
-                MoleculeInput(
-                    graph_idx=row["graph_idx"],
-                    sample_id=row["sample_id"],
-                    smiles=row["smiles"],
-                    atomic_numbers=graph_order_numbers,
-                    smiles_to_graph_atom_index=(
-                        smiles_to_graph_atom_index
-                    ),
-                )
-            )
-        except (TypeError, ValueError) as exc:
-            raise CacheValidationError(
-                f"invalid molecule record at graph_idx {index}: {exc}"
-            ) from exc
-    try:
-        expected_cache_id = build_cache_id(
-            canonical_fingerprint,
-            reconstructed_molecules,
-            input_provenance=input_provenance,
-        )
-    except (TypeError, ValueError) as exc:
-        raise CacheValidationError(
-            f"cached molecule chemistry is invalid: {exc}"
-        ) from exc
+        reconstructed_molecules.append(MoleculeInput(
+            graph_idx=row["graph_idx"],
+            sample_id=row["sample_id"],
+            smiles=row["smiles"],
+            atomic_numbers=graph_order_numbers,
+            smiles_to_graph_atom_index=smiles_to_graph_atom_index,
+        ))
+
+    expected_cache_id = build_cache_id(
+        canonical_fingerprint, reconstructed_molecules, input_provenance=input_provenance,
+    )
     if cache_id != expected_cache_id:
         raise CacheValidationError(
             "manifest cache_id does not match the cached scientific content"
@@ -1280,16 +1167,11 @@ def _validate_open_bundle_structure(bundle: RepresentationBundle) -> None:
             )
 
 
-def load_representation_cache(path: Path | str) -> RepresentationBundle:
-    """Load a complete cache from the caller's explicit directory path."""
+def _map_representation_arrays(root: Path, manifest: Mapping[str, Any]) -> RepresentationBundle:
+    """Attach the same array layout for the full audit and for repeated training reads."""
 
-    root = Path(path)
-    if not root.is_dir():
-        raise CacheValidationError(f"cache directory does not exist: {root}")
-    manifest = _read_manifest(root)
-    _verify_file_set_and_hashes(root, manifest)
     rows = _load_molecule_rows(root / "molecules.csv")
-    bundle = RepresentationBundle(
+    return RepresentationBundle(
         root=root,
         manifest=_freeze_metadata(manifest),
         molecule_rows=tuple(_freeze_metadata(row) for row in rows),
@@ -1304,6 +1186,15 @@ def load_representation_cache(path: Path | str) -> RepresentationBundle:
             else None
         ),
     )
+
+
+def load_representation_cache(path: Path | str) -> RepresentationBundle:
+    """Audit file integrity and atom identity when building or reusing a cache."""
+
+    root = Path(path)
+    manifest = _read_manifest(root)
+    _verify_file_set_and_hashes(root, manifest)
+    bundle = _map_representation_arrays(root, manifest)
     _validate_loaded_bundle(bundle)
     return bundle
 
@@ -1312,25 +1203,7 @@ def open_representation_cache(path: Path | str) -> RepresentationBundle:
     """Memory-map a completed cache for training without whole-file rereads."""
 
     root = Path(path)
-    if not root.is_dir():
-        raise CacheValidationError(f"cache directory does not exist: {root}")
-    metadata = _read_manifest(root)
-    rows = _load_molecule_rows(root / "molecules.csv")
-    bundle = RepresentationBundle(
-        root=root,
-        manifest=_freeze_metadata(metadata),
-        molecule_rows=tuple(_freeze_metadata(row) for row in rows),
-        values=_load_array(root, "representations.npy"),
-        offsets=_load_array(root, "offsets.npy"),
-        atomic_numbers=_load_array(root, "atomic_numbers.npy"),
-        encoder_atom_index=_load_array(root, "encoder_atom_index.npy"),
-        graph_atom_index=_load_array(root, "graph_atom_index.npy"),
-        coordinates=(
-            _load_array(root, COORDINATE_FILENAME)
-            if metadata.get("coordinate_mode") == "cartesian_3d"
-            else None
-        ),
-    )
+    bundle = _map_representation_arrays(root, _read_manifest(root))
     _validate_open_bundle_structure(bundle)
     return bundle
 
@@ -1365,12 +1238,7 @@ def _validate_bundle_against_inputs(
                 f"molecule identity mismatch at graph_idx {molecule.graph_idx}"
             )
         cached = bundle.get(molecule.graph_idx)
-        try:
-            validate_representation_mapping(molecule, cached)
-        except ValueError as exc:
-            raise CacheValidationError(
-                f"atomic-number mapping mismatch at graph_idx {molecule.graph_idx}"
-            ) from exc
+        validate_representation_mapping(molecule, cached)
 
 
 def build_or_reuse_cache(
@@ -1383,11 +1251,9 @@ def build_or_reuse_cache(
 ) -> RepresentationBundle:
     """Reuse an exact valid cache or build it once; never repair it implicitly."""
 
-    items = _validate_molecule_sequence(molecules)
-    provider_name = getattr(provider, "name", None)
-    if not isinstance(provider_name, str):
-        raise TypeError("provider.name must be a string")
-    provider_name = provider_name.strip().lower()
+    # build_cache_id validates the molecule sequence before any read or write.
+    items = tuple(molecules)
+    provider_name = provider.name.strip().lower()
     if not _SAFE_PROVIDER_NAME.fullmatch(provider_name):
         raise ValueError("provider.name contains unsafe path characters")
     fingerprint = _canonical_fingerprint(provider.cache_fingerprint())
@@ -1399,12 +1265,11 @@ def build_or_reuse_cache(
     cache_id = build_cache_id(
         fingerprint, items, input_provenance=input_provenance
     )
-    provider_root = (
+    target = (
         Path(cache_root)
         if provider_scoped_root
         else Path(cache_root) / provider_name
     )
-    target = provider_root
 
     if target.exists():
         bundle = load_representation_cache(target)
@@ -1420,19 +1285,9 @@ def build_or_reuse_cache(
     outputs: list[AtomRepresentation] = []
     for molecule in items:
         output = provider.extract_one(molecule)
-        if not isinstance(output, AtomRepresentation):
-            raise TypeError("provider.extract_one must return AtomRepresentation")
         validate_representation_mapping(molecule, output)
         outputs.append(output)
-    fingerprint_dimension = fingerprint.get("embedding_dim")
-    if (
-        isinstance(fingerprint_dimension, bool)
-        or not isinstance(fingerprint_dimension, int)
-        or fingerprint_dimension < 1
-    ):
-        raise ValueError(
-            "provider fingerprint must contain a positive integer embedding_dim"
-        )
+    fingerprint_dimension = exact_integer(fingerprint["embedding_dim"], name="embedding_dim", minimum=1)
     observed_dimensions = {output.values.shape[1] for output in outputs}
     if observed_dimensions != {fingerprint_dimension}:
         raise ValueError(
@@ -1496,26 +1351,9 @@ def _resolve_graph_file_template(
     """Use an explicit template or the graph manifest's declared template."""
 
     if graph_file_template is not None:
-        template = str(graph_file_template)
-    else:
-        manifest_path = graph_directory / "manifest.json"
-        if manifest_path.is_file():
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            template = str(
-                manifest.get(
-                    "graph_file_template",
-                    "graph_{molecule_id:03d}.pt",
-                )
-            )
-        else:
-            template = "graph_{molecule_id:03d}.pt"
-    try:
-        template.format(molecule_id=1)
-    except (KeyError, ValueError) as exc:
-        raise ValueError(
-            "graph_file_template must contain a valid {molecule_id} field"
-        ) from exc
-    return template
+        return graph_file_template
+    manifest = json.loads((graph_directory / "manifest.json").read_text(encoding="utf-8"))
+    return manifest["graph_file_template"]
 
 
 def load_molecule_inputs_with_provenance(
@@ -1534,10 +1372,6 @@ def load_molecule_inputs_with_provenance(
 
     dataset_path = Path(dataset_csv)
     graph_directory = Path(graph_root)
-    if not dataset_path.is_file():
-        raise FileNotFoundError(f"Dataset CSV does not exist: {dataset_path}")
-    if not graph_directory.is_dir():
-        raise NotADirectoryError(f"Graph directory does not exist: {graph_directory}")
     resolved_graph_file_template = _resolve_graph_file_template(
         graph_directory,
         graph_file_template,

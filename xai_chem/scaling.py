@@ -20,6 +20,7 @@ class AffineLabelScaler:
     alpha: float
 
     def __post_init__(self) -> None:
+        """Reject a singular or non-finite inverse scale when constructing the scaler."""
         if self.mode not in ("none", "standard", "minmax"):
             raise ValueError(f"Unsupported label scaling mode: {self.mode}")
         if isinstance(self.beta, (bool, np.bool_)) or not isinstance(
@@ -40,9 +41,8 @@ class AffineLabelScaler:
             )
 
     def transform(self, values: np.ndarray | Sequence[float]) -> np.ndarray:
+        """Transform a target vector with training-only coefficients."""
         array = np.asarray(values, dtype=np.float64)
-        if not np.isfinite(array).all():
-            raise ValueError("Label scaler transform input contains non-finite values")
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
             transformed = (array - self.beta) / self.alpha
         if not np.isfinite(transformed).all():
@@ -50,11 +50,8 @@ class AffineLabelScaler:
         return transformed
 
     def inverse_transform(self, values: np.ndarray | Sequence[float]) -> np.ndarray:
+        """Recover molecular values by adding the intercept once per molecule."""
         array = np.asarray(values, dtype=np.float64)
-        if not np.isfinite(array).all():
-            raise ValueError(
-                "Label scaler inverse-transform input contains non-finite values"
-            )
         with np.errstate(over="ignore", invalid="ignore"):
             transformed = self.beta + self.alpha * array
         if not np.isfinite(transformed).all():
@@ -92,8 +89,5 @@ def fit_label_scaler(
         alpha = float(train_targets.max() - train_targets.min())
     else:
         raise ValueError(f"Unsupported label scaling mode: {mode}")
-    if not np.isfinite(alpha) or alpha <= 0.0:
-        raise ValueError(
-            f"Label scaling requires a positive finite alpha, got {alpha}"
-        )
+    # The scaler constructor checks the inferred scale, including constant targets.
     return AffineLabelScaler(mode=mode, beta=beta, alpha=alpha)

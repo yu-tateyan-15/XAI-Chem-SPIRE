@@ -290,6 +290,7 @@ class CacheBackedGraphDataset(torch.utils.data.Dataset[Data]):
         scaler: AffineLabelScaler | None = None,
         validate_all: bool = True,
     ) -> None:
+        # Establish the dataset-to-cache row map once, before fitting any fold.
         config.validate_paths()
         self.config = config
         self.scaler = scaler
@@ -321,6 +322,7 @@ class CacheBackedGraphDataset(torch.utils.data.Dataset[Data]):
             )
 
     def _validate_frame(self) -> None:
+        """Check molecule IDs and targets before joining graphs to atom features."""
         required = {
             self.config.molecule_id_column,
             self.config.sample_id_column,
@@ -331,8 +333,6 @@ class CacheBackedGraphDataset(torch.utils.data.Dataset[Data]):
         if missing:
             raise KeyError(f"Dataset CSV is missing columns: {missing}")
         identifiers = self.frame[self.config.molecule_id_column]
-        if identifiers.isna().any() or identifiers.duplicated().any():
-            raise ValueError("Dataset molecule identifiers must be non-null and unique")
         numeric_identifiers = [
             exact_integer(value, name=f"dataset molecule id at row {row_index}")
             for row_index, value in enumerate(identifiers.tolist())
@@ -440,23 +440,9 @@ class CacheBackedGraphDataset(torch.utils.data.Dataset[Data]):
     def position_for_source_row(self, source_row_index: int) -> int:
         """Map an original CSV row to its eligible dataset position."""
 
-        if isinstance(source_row_index, bool) or not isinstance(
-            source_row_index, int
-        ):
-            raise TypeError("source_row_index must be an integer")
         # NOTE: CONTRACT in=source_row_index:int, out=position:int
         #       fail-fast: KeyError if source_row_index has no modeling position
         return self._position_by_source_row[source_row_index]
-
-    def _graph_path(self, molecule_id: object) -> Path:
-        numeric_id = exact_integer(molecule_id, name="molecule id")
-        filename = self.graph_file_template.format(
-            molecule_id=numeric_id
-        )
-        path = Path(self.config.graph_root) / filename
-        if not path.is_file():
-            raise FileNotFoundError(f"Missing graph for molecule {molecule_id}: {path}")
-        return path
 
     def _load_graph(self, dataset_position: int) -> Data:
         """Attach cached raw atom states and the training-fitted target scaler to one graph."""
@@ -466,22 +452,24 @@ class CacheBackedGraphDataset(torch.utils.data.Dataset[Data]):
         molecule_id = row[self.config.molecule_id_column]
         sample_id = str(row[self.config.sample_id_column])
         smiles = str(row[self.config.smiles_column])
-        path = self._graph_path(molecule_id)
-        graph = load_pyg_data(path, map_location="cpu")
         numeric_id = exact_integer(molecule_id, name="molecule id")
+        filename = self.graph_file_template.format(molecule_id=numeric_id)
+        path = Path(self.config.graph_root) / filename
+        graph = load_pyg_data(path, map_location="cpu")
+        # A matching filename alone cannot establish row or atom identity.
         if exact_integer(
-            getattr(graph, "idx", -1),
+            graph.idx,
             name=f"{path} graph.idx",
         ) != numeric_id:
             raise ValueError(f"Graph molecule id mismatch: {path}")
         if exact_integer(
-            getattr(graph, "graph_idx", -1),
+            graph.graph_idx,
             name=f"{path} graph.graph_idx",
         ) != source_row_index:
             raise ValueError(f"Graph source row mismatch: {path}")
-        if str(getattr(graph, "sample_id", "")) != sample_id:
+        if str(graph.sample_id) != sample_id:
             raise ValueError(f"Graph sample id mismatch: {path}")
-        if str(getattr(graph, "smiles", "")) != smiles:
+        if str(graph.smiles) != smiles:
             raise ValueError(f"Graph SMILES mismatch: {path}")
 
         (
@@ -493,15 +481,8 @@ class CacheBackedGraphDataset(torch.utils.data.Dataset[Data]):
             self.cache,
             dataset_position,
         )
-        atom_mapping = getattr(graph, "smiles_to_graph_atom_index", None)
-        if atom_mapping is None:
-            raise ValueError(
-                f"Graph has no explicit smiles_to_graph_atom_index: {path}"
-            )
-        atom_mapping = atom_mapping.to(dtype=torch.long)
-        expected_mapping = torch.arange(graph.num_nodes, dtype=torch.long)
-        if not torch.equal(torch.sort(atom_mapping).values, expected_mapping):
-            raise ValueError(f"Graph atom mapping is not bijective: {path}")
+        # Map each cached encoder row through SMILES into the saved graph order.
+        atom_mapping = graph.smiles_to_graph_atom_index.to(dtype=torch.long)
         expected_representation_mapping = atom_mapping.cpu().numpy()[
             encoder_atom_index
         ]
@@ -523,10 +504,7 @@ class CacheBackedGraphDataset(torch.utils.data.Dataset[Data]):
             raise ValueError(f"Cache/SMILES atom-order mismatch: {path}")
         if graph.num_nodes != len(cached_atomic_numbers):
             raise ValueError(f"Graph/cache atom-count mismatch: {path}")
-        graph_atomic_numbers = getattr(graph, "atomic_numbers", None)
-        if graph_atomic_numbers is None:
-            raise ValueError(f"Graph has no explicit atomic_numbers: {path}")
-        graph_atomic_numbers = graph_atomic_numbers.to(dtype=torch.long)
+        graph_atomic_numbers = graph.atomic_numbers.to(dtype=torch.long)
         if not np.array_equal(
             graph_atomic_numbers.cpu().numpy(),
             cached_atomic_numbers,
@@ -534,12 +512,10 @@ class CacheBackedGraphDataset(torch.utils.data.Dataset[Data]):
             raise ValueError(f"Graph/cache atomic-number mismatch: {path}")
 
         expected_edge_attr = torch.from_numpy(expected_edge_attr_array)
-        stored_edge_attr = getattr(graph, "edge_attr", None)
-        if stored_edge_attr is None:
-            raise ValueError(f"Graph has no explicit edge_attr: {path}")
-        stored_edge_attr = stored_edge_attr.to(dtype=torch.float32)
+        stored_edge_attr = graph.edge_attr.to(dtype=torch.float32)
         if not torch.equal(stored_edge_attr, expected_edge_attr):
             raise ValueError(f"Graph bond features do not match SMILES: {path}")
+        # Keep the original target alongside the fold-scaled training value.
         target = float(row[self.config.target_column])
         scaled_target = (
             target

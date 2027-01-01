@@ -1,4 +1,4 @@
-"""Mmp for notebook-based atom-contribution experiments."""
+"""Build matched molecular pairs and recover equivalent atom mappings."""
 
 from __future__ import annotations
 
@@ -15,8 +15,6 @@ from rdkit.Chem import rdFingerprintGenerator
 from .io import exact_integer
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Sequence
-from rdkit import Chem
 
 
 DEFAULT_RDMMPA_PATTERN = "[#6+0;!$(*=,#[!#6])]!@!=!#[*]"
@@ -33,6 +31,7 @@ def normalize_text(value: object) -> str:
 
 
 def load_graph_meta(path: Path) -> list[dict]:
+    """Read the graph IDs that link molecular structures to the stored atom order."""
     with path.open("r", encoding="utf-8") as fp:
         meta = json.load(fp)
     if isinstance(meta, dict):
@@ -66,6 +65,7 @@ def build_fragment_pair_key(
     variable_i_smiles: str,
     variable_j_smiles: str,
 ) -> str:
+    """Preserve the original pair ID for each distinct core and substituent combination."""
     payload = json.dumps(
         {
             "cut_count": int(cut_count),
@@ -155,16 +155,7 @@ def build_dataset_entries(
             )
         )
         smiles = normalize_text(row.get("Smiles"))
-        if isinstance(row.get("pIC50"), bool):
-            raise ValueError(f"{context} pIC50 must be a finite number")
-        try:
-            pic50 = float(row.get("pIC50"))
-        except (TypeError, ValueError) as exc:
-            raise ValueError(
-                f"{context} pIC50 must be a finite number"
-            ) from exc
-        if not math.isfinite(pic50):
-            raise ValueError(f"{context} pIC50 must be a finite number")
+        pic50 = _required_finite_metric(row, "pIC50", context=context)
         if not molecule_id:
             raise ValueError(f"{context} is missing required number")
         if not document_ids:
@@ -264,17 +255,8 @@ def _component_smiles_and_atom_order(
         canonical=True,
         isomericSmiles=True,
     )
-    if not frag_mol.HasProp("_smilesAtomOutputOrder"):
-        raise ValueError("RDKit did not expose canonical SMILES atom output order")
-    try:
-        output_order = [
-            int(idx)
-            for idx in json.loads(
-                frag_mol.GetProp("_smilesAtomOutputOrder")
-            )
-        ]
-    except (TypeError, ValueError, json.JSONDecodeError) as exc:
-        raise ValueError("Invalid RDKit canonical SMILES atom output order") from exc
+    # RDKit writes this order during the canonical traversal above.
+    output_order = [int(i) for i in json.loads(frag_mol.GetProp("_smilesAtomOutputOrder"))]
     if len(output_order) != len(atom_indices) or set(output_order) != set(
         atom_indices
     ):
@@ -849,6 +831,7 @@ def build_mmp_pairs(
 
 
 def pair_table_fieldnames(records: Sequence[dict]) -> list[str]:
+    """Keep endpoint identifiers and chemical fields in the published column order."""
     preferred = [
         "pair_id",
         "pair_key",
@@ -919,6 +902,7 @@ def pair_table_fieldnames(records: Sequence[dict]) -> list[str]:
 
 
 def _csv_value(rec: dict, fieldname: str) -> object:
+    """Encode variable-length atom mappings as JSON in the pair table."""
     if fieldname.endswith("_json"):
         key = fieldname[: -len("_json")]
         return json.dumps(rec.get(key, []), ensure_ascii=False)
@@ -929,6 +913,7 @@ def _csv_value(rec: dict, fieldname: str) -> object:
 
 
 def save_pair_table_csv(path: Path, records: Sequence[dict]) -> None:
+    """Write the selected pairs without changing the orientation of each difference."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fieldnames = pair_table_fieldnames(records)
     with path.open("w", encoding="utf-8-sig", newline="") as fp:
@@ -970,166 +955,69 @@ def _canonicalize_smiles(smiles: str, isomeric: bool) -> str:
     return Chem.MolToSmiles(mol, canonical=True, isomericSmiles=bool(isomeric))
 
 
-def _pair_context(record: dict, position: int) -> str:
-    return (
-        f"pair_records[{position}] "
-        f"(pair_id={record.get('pair_id', '<missing>')!s}, "
-        f"pair_key={record.get('pair_key', '<missing>')!s})"
-    )
-
-
-def _validate_record_smiles(record: dict, *, context: str) -> None:
-    for side in ("i", "j"):
-        source_field = f"smiles_{side}"
-        source_smiles = str(record.get(source_field, "") or "").strip()
-        if not source_smiles:
-            raise ValueError(f"{context} has invalid or missing {source_field}")
-        try:
-            expected = {
-                "isomeric": _canonicalize_smiles(source_smiles, True),
-                "nonisomeric": _canonicalize_smiles(source_smiles, False),
-            }
-        except ValueError as exc:
-            raise ValueError(
-                f"{context} has invalid or missing {source_field}"
-            ) from exc
-        for canonical_kind in ("isomeric", "nonisomeric"):
-            field = f"canonical_{canonical_kind}_smiles_{side}"
-            existing = str(record.get(field, "") or "").strip()
-            if existing:
-                try:
-                    _canonicalize_smiles(
-                        existing,
-                        canonical_kind == "isomeric",
-                    )
-                except ValueError as exc:
-                    raise ValueError(f"{context} has invalid {field}") from exc
-                if existing != expected[canonical_kind]:
-                    raise ValueError(
-                        f"{context} {field} does not exactly match its "
-                        f"source {source_field}"
-                    )
-
-
-def _canonical_smiles_from_record(record: dict, side: str, *, isomeric: bool) -> str:
-    field = f"canonical_{'isomeric' if isomeric else 'nonisomeric'}_smiles_{side}"
-    existing = str(record.get(field, "") or "").strip()
-    if existing:
-        return existing
-    smiles = str(record.get(f"smiles_{side}", "") or "").strip()
-    if not smiles:
-        return ""
-    return _canonicalize_smiles(smiles, bool(isomeric))
-
-
 def annotate_connectivity(record: dict) -> dict:
+    """Separate changes in connectivity from stereochemistry-only substitutions."""
+
+    # Each endpoint is canonicalized from its actual SMILES, even when a CSV supplies labels.
     updated = dict(record)
-    canonical_isomeric_smiles_i = _canonical_smiles_from_record(updated, "i", isomeric=True)
-    canonical_isomeric_smiles_j = _canonical_smiles_from_record(updated, "j", isomeric=True)
-    canonical_nonisomeric_smiles_i = _canonical_smiles_from_record(updated, "i", isomeric=False)
-    canonical_nonisomeric_smiles_j = _canonical_smiles_from_record(updated, "j", isomeric=False)
-    connectivity_match = bool(
-        canonical_nonisomeric_smiles_i
-        and canonical_nonisomeric_smiles_j
-        and canonical_nonisomeric_smiles_i == canonical_nonisomeric_smiles_j
-    )
-    isomeric_smiles_match = bool(
-        canonical_isomeric_smiles_i
-        and canonical_isomeric_smiles_j
-        and canonical_isomeric_smiles_i == canonical_isomeric_smiles_j
-    )
-    updated.update(
-        {
-            "canonical_isomeric_smiles_i": canonical_isomeric_smiles_i,
-            "canonical_isomeric_smiles_j": canonical_isomeric_smiles_j,
-            "canonical_nonisomeric_smiles_i": canonical_nonisomeric_smiles_i,
-            "canonical_nonisomeric_smiles_j": canonical_nonisomeric_smiles_j,
-            "connectivity_match": connectivity_match,
-            "isomeric_smiles_match": isomeric_smiles_match,
-            "stereo_only_pair": bool(connectivity_match and not isomeric_smiles_match),
-        }
-    )
+    for kind in ("isomeric", "nonisomeric"):
+        for side in ("i", "j"):
+            field = f"canonical_{kind}_smiles_{side}"
+            smiles = normalize_text(record[f"smiles_{side}"])
+            if not smiles:
+                raise ValueError(f"Missing SMILES for endpoint {side}")
+            canonical = _canonicalize_smiles(smiles, kind == "isomeric")
+            existing = normalize_text(record.get(field))
+            if existing and existing != canonical:
+                raise ValueError(f"{field} does not match smiles_{side}")
+            updated[field] = canonical
+
+    same_graph = updated["canonical_nonisomeric_smiles_i"] == updated["canonical_nonisomeric_smiles_j"]
+    same_isomer = updated["canonical_isomeric_smiles_i"] == updated["canonical_isomeric_smiles_j"]
+    updated["connectivity_match"] = same_graph
+    updated["isomeric_smiles_match"] = same_isomer
+    updated["stereo_only_pair"] = same_graph and not same_isomer
     return updated
 
 
-def _required_sequence_length(
-    record: dict,
-    field: str,
-    *,
-    context: str,
-) -> int:
-    if field not in record or record[field] is None:
-        raise ValueError(f"{context} is missing required {field}")
+def _required_sequence_length(record: dict, field: str, *, context: str) -> int:
+    """Count attachments in either in-memory records or the exported JSON lists."""
+
     value = record[field]
     if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError as exc:
-            raise ValueError(
-                f"{context} has invalid JSON in {field}"
-            ) from exc
-        if not isinstance(parsed, list):
-            raise ValueError(f"{context} {field} JSON must encode a list")
-        return len(parsed)
+        value = json.loads(value)
     if not isinstance(value, (list, tuple)):
         raise ValueError(f"{context} {field} must be a list or JSON list")
     return len(value)
 
 
-def _required_finite_metric(
-    record: dict,
-    field: str,
-    *,
-    context: str,
-) -> float:
-    if field not in record or record[field] is None:
-        raise ValueError(f"{context} is missing required {field}")
-    if isinstance(record[field], bool):
-        raise ValueError(f"{context} {field} must be finite")
-    try:
-        value = float(record[field])
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{context} {field} must be finite") from exc
-    if not math.isfinite(value):
+def _required_finite_metric(record: dict, field: str, *, context: str) -> float:
+    """Reject missing or non-finite measurements before threshold comparisons."""
+
+    raw = record[field]
+    value = float(raw)
+    if isinstance(raw, bool) or not math.isfinite(value):
         raise ValueError(f"{context} {field} must be finite")
     return value
 
 
-def _required_integer_metric(
-    record: dict,
-    field: str,
-    *,
-    context: str,
-) -> int:
-    if field not in record or record[field] is None:
-        raise ValueError(f"{context} is missing required {field}")
-    return exact_integer(
-        record[field],
-        name=f"{context} {field}",
-    )
-
-
 def molecule_pair_key(record: dict) -> str:
-    smiles_i = str(record.get("canonical_isomeric_smiles_i", "") or "").strip()
-    smiles_j = str(record.get("canonical_isomeric_smiles_j", "") or "").strip()
-    if smiles_i and smiles_j:
-        lo, hi = sorted((smiles_i, smiles_j))
-        return f"canonical_isomeric_smiles::{lo}::{hi}"
+    """Group all cut patterns of the same unordered pair of stereoisomers."""
 
-    mol_i = str(record.get("molecule_1_id", record.get("i_id", "")) or "").strip()
-    mol_j = str(record.get("molecule_2_id", record.get("j_id", "")) or "").strip()
-    lo, hi = sorted((mol_i, mol_j))
-    return f"{record.get('document_id', '')}::{lo}::{hi}"
+    # NOTE: CONTRACT annotate_connectivity supplies both canonical endpoint identities.
+    lo, hi = sorted((record["canonical_isomeric_smiles_i"], record["canonical_isomeric_smiles_j"]))
+    return f"canonical_isomeric_smiles::{lo}::{hi}"
 
 
 def representative_sort_key(record: dict) -> tuple:
+    """Prefer smaller changes and a larger shared core, then break ties deterministically."""
     return (
         int(record["diff_total_count"]),
         -float(record["core_fraction_min"]),
         -float(record["fp_similarity"]),
         -float(record["abs_dy"]),
         int(record["cut_count"]),
-        str(record.get("pair_key", "")),
+        str(record["pair_key"]),
     )
 
 
@@ -1142,63 +1030,25 @@ def select_pair_records(pair_records: Sequence[dict], cfg: MMPSubsetConfig) -> t
     allowed_mmp_classes = set(parse_mmp_classes(cfg.primary_mmp_class))
 
     for position, rec in enumerate(pair_records):
-        if not isinstance(rec, dict):
-            raise TypeError(f"pair_records[{position}] must be a dictionary")
-        context = _pair_context(rec, position)
-        _validate_record_smiles(rec, context=context)
+        context = f"pair_records[{position}]"
         updated = annotate_connectivity(rec)
-        if "cut_count" not in updated or updated["cut_count"] is None:
-            raise ValueError(f"{context} is missing required cut_count")
-        cut_count = exact_integer(
-            updated["cut_count"],
-            name=f"{context} cut_count",
-        )
-        fp_similarity = _required_finite_metric(
-            updated,
-            "fp_similarity",
-            context=context,
-        )
-        abs_dy = _required_finite_metric(
-            updated,
-            "abs_dy",
-            context=context,
-        )
-        core_fraction_min = _required_finite_metric(
-            updated,
-            "core_fraction_min",
-            context=context,
-        )
-        diff_total_count = _required_integer_metric(
-            updated,
-            "diff_total_count",
-            context=context,
-        )
-        attachment_i_count = _required_sequence_length(
-            updated,
-            "attachment_i",
-            context=context,
-        )
-        attachment_j_count = _required_sequence_length(
-            updated,
-            "attachment_j",
-            context=context,
-        )
-        attachment_variable_i_count = _required_sequence_length(
-            updated,
-            "attachment_variable_i",
-            context=context,
-        )
-        attachment_variable_j_count = _required_sequence_length(
-            updated,
-            "attachment_variable_j",
-            context=context,
-        )
+        cut_count = exact_integer(updated["cut_count"], name=f"{context} cut_count")
+        fp_similarity = _required_finite_metric(updated, "fp_similarity", context=context)
+        abs_dy = _required_finite_metric(updated, "abs_dy", context=context)
+        core_fraction_min = _required_finite_metric(updated, "core_fraction_min", context=context)
+        diff_total_count = exact_integer(updated["diff_total_count"], name=f"{context} diff_total_count")
 
-        passes_primary_class = str(updated.get("mmp_class", "")) in allowed_mmp_classes
+        # A valid two-cut change has two attachments on each side of both fragments.
+        attachment_i_count = _required_sequence_length(updated, "attachment_i", context=context)
+        attachment_j_count = _required_sequence_length(updated, "attachment_j", context=context)
+        attachment_variable_i_count = _required_sequence_length(updated, "attachment_variable_i", context=context)
+        attachment_variable_j_count = _required_sequence_length(updated, "attachment_variable_j", context=context)
+
+        passes_primary_class = updated["mmp_class"] in allowed_mmp_classes
         passes_similarity = fp_similarity >= float(cfg.min_fingerprint_similarity)
         passes_activity = abs_dy >= float(cfg.min_abs_delta_pic50)
-        connectivity_match = bool(updated.get("connectivity_match", False))
-        stereo_only_pair = bool(updated.get("stereo_only_pair", False))
+        connectivity_match = updated["connectivity_match"]
+        stereo_only_pair = updated["stereo_only_pair"]
         excluded_by_connectivity = bool(
             cfg.exclude_same_connectivity_pairs
             and connectivity_match
@@ -1256,12 +1106,12 @@ def select_pair_records(pair_records: Sequence[dict], cfg: MMPSubsetConfig) -> t
 
     grouped_selected: dict[str, list[dict]] = defaultdict(list)
     for rec in annotated:
-        if bool(rec.get("_preliminary_training", False)):
+        if rec["_preliminary_training"]:
             grouped_selected[str(rec["molecule_pair_key"])].append(rec)
     selected_molecule_pair_keys: set[str] = set()
     if bool(cfg.collapse_fragmentations_by_molecule_pair):
         for records in grouped_selected.values():
-            best = sorted(records, key=representative_sort_key)[0]
+            best = min(records, key=representative_sort_key)
             selected_molecule_pair_keys.add(str(best["pair_key"]))
     else:
         for records in grouped_selected.values():
@@ -1272,7 +1122,7 @@ def select_pair_records(pair_records: Sequence[dict], cfg: MMPSubsetConfig) -> t
         preliminary_training = bool(updated.pop("_preliminary_training"))
         passes_molecule_pair_representative = True
         if bool(cfg.collapse_fragmentations_by_molecule_pair) and preliminary_training:
-            passes_molecule_pair_representative = str(updated.get("pair_key")) in selected_molecule_pair_keys
+            passes_molecule_pair_representative = str(updated["pair_key"]) in selected_molecule_pair_keys
 
         exclusion_reasons: list[str] = []
         if not passes_primary_class:
@@ -1281,7 +1131,7 @@ def select_pair_records(pair_records: Sequence[dict], cfg: MMPSubsetConfig) -> t
         if not bool(updated["passes_connectivity_change"]):
             exclusion_reasons.append("same_connectivity_pair")
             stats["drop_same_connectivity_pair"] += 1
-            if bool(updated.get("stereo_only_pair", False)):
+            if updated["stereo_only_pair"]:
                 stats["drop_stereo_only_pair"] += 1
         if not bool(updated["passes_similarity_threshold"]):
             exclusion_reasons.append("similarity_threshold")
@@ -1308,7 +1158,7 @@ def select_pair_records(pair_records: Sequence[dict], cfg: MMPSubsetConfig) -> t
         updated["exclusion_reason"] = ";".join(exclusion_reasons)
         if is_training:
             stats["selected"] += 1
-            if bool(updated.get("stereo_only_pair", False)):
+            if updated["stereo_only_pair"]:
                 stats["selected_stereo_only_pair"] += 1
             selected.append(updated)
         else:
@@ -1334,6 +1184,7 @@ def _json_int_list(value: object, *, field: str) -> list[int]:
 
 
 def _cut_combo(record: dict, side: str, mol: Chem.Mol) -> list[tuple[int, int, int]]:
+    # Verify each recorded cut against the original molecule before reconstructing the core.
     bond_indices = _json_int_list(
         record[f"cut_bond_indices_{side}"],
         field=f"cut_bond_indices_{side}",
@@ -1372,6 +1223,7 @@ def _matching_core_assignments(
     core_atoms: set[int],
     n_original_atoms: int,
 ) -> set[tuple[int, ...]]:
+    # Retain the alternative traversals of this core, including symmetry-equivalent mappings.
     query = Chem.MolFromSmiles(core_smiles)
     if query is None:
         raise ValueError("core_smiles does not parse")
@@ -1417,6 +1269,7 @@ def _core_pair_candidates_from_automorphisms(
         int(query_idx): int(parent_idx)
         for query_idx, parent_idx in frag_j["core_query_atom_to_parent"]
     }
+    # Retain the alternative traversals of this core, including symmetry-equivalent mappings.
     query = Chem.MolFromSmiles(core_smiles)
     if query is None:
         raise ValueError("core_smiles does not parse")

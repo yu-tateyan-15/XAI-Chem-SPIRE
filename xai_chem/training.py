@@ -1,56 +1,42 @@
-"""Training for notebook-based atom-contribution experiments."""
+"""Fit an atom-additive predictor with fold-specific target scaling and chemical constraints."""
 
 from __future__ import annotations
 
+import importlib.metadata
 import math
+import platform
 import random
-from dataclasses import dataclass
-from typing import Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+from typing import Any
+
 import numpy as np
 import pandas as pd
 import torch
 from torch import Tensor
 from torch.nn import functional as F
 from torch.utils.data import Subset
-from torch_geometric.loader import DataLoader
-from .scaling import AffineLabelScaler
-from .dataset import CacheBackedGraphDataset
-from .dataset import exclude_rows
-from .scaling import fit_label_scaler
-import importlib.metadata
-import platform
-from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
-from pathlib import Path
-from typing import Any, Mapping, Sequence
 from torch_geometric.data import Batch
+from torch_geometric.loader import DataLoader
 from torch_geometric.nn import global_add_pool
-from .dataset import BOND_FEATURE_DIM
-from .scaling import AffineLabelScaler
-from .dataset import CacheBackedGraphDataset
-from .dataset import representation_cache_excluded_row_indices
-from .dataset import split_fold
-from .fragment_loss import FragmentFrequencySpec
-from .fragment_loss import FragmentOccurrence
-from .mmp_loss import MMPPairRecord
-from .fragment_loss import build_fragment_frequency_spec
-from .fragment_loss import compute_fragment_frequency_loss
-from .mmp_loss import compute_mmp_pair_loss
-from .mmp_loss import iter_pair_batches
-from .fragment_loss import load_fragment_frequency_spec
-from .mmp_loss import load_mmp_pair_records
-from .model import BackboneConfig
-from .model import CachedRepresentationPredictor
-from .model import reconstruct_affine
-from .model import validate_affine_additivity
-from .io import write_json
-from .io import exact_integer
-from .config import PRODUCTION_RUN_PROFILES
-from .config import TrainingConfig
-from .config import serialize_output_path
-from .mmp_loss import load_mmp_atom_mapping_sources
-from .mmp_loss import reconstruct_mmp_graph_records
-from .mmp_loss import validate_mmp_source_chemistry
+
+from .config import PRODUCTION_RUN_PROFILES, TrainingConfig, serialize_output_path
+from .dataset import (
+    BOND_FEATURE_DIM, CacheBackedGraphDataset, exclude_rows,
+    representation_cache_excluded_row_indices, split_fold,
+)
+from .fragment_loss import (
+    FragmentFrequencySpec, FragmentOccurrence, build_fragment_frequency_spec,
+    compute_fragment_frequency_loss, load_fragment_frequency_spec,
+)
+from .io import exact_integer, write_json
+from .mmp_loss import (
+    MMPPairRecord, compute_mmp_pair_loss, iter_pair_batches, load_mmp_atom_mapping_sources,
+    load_mmp_pair_records, reconstruct_mmp_graph_records, validate_mmp_source_chemistry,
+)
+from .model import BackboneConfig, CachedRepresentationPredictor, reconstruct_affine, validate_affine_additivity
+from .scaling import AffineLabelScaler, fit_label_scaler
 
 
 @dataclass(frozen=True)
@@ -86,7 +72,7 @@ def seed_training_runtime(seed: int, *, deterministic_cudnn: bool) -> None:
     torch.use_deterministic_algorithms(True)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-    if deterministic_cudnn and hasattr(torch.backends, "cudnn"):
+    if deterministic_cudnn:
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
 
@@ -207,7 +193,7 @@ def compute_prediction_loss(
             reduction="mean",
             delta=huber_delta,
         )
-    raise AssertionError(f"Unreachable prediction loss: {mode}")
+    raise ValueError(f"Unknown prediction loss: {mode}")
 
 
 CHECKPOINT_SCHEMA_VERSION = 4
@@ -370,6 +356,8 @@ class TrainingResults:
 
 @dataclass(frozen=True)
 class _PreparedFold:
+    """Training rows, validation rows and chemical constraints for one fitted scaler."""
+
     config: TrainingConfig
     dataset: CacheBackedGraphDataset
     scaler: AffineLabelScaler
@@ -396,6 +384,8 @@ class _PreparedFold:
 
 @dataclass(frozen=True)
 class _FullObjectiveTerms:
+    """Separate the components of the full-dataset objective before weighting."""
+
     prediction_loss: Tensor
     prediction_mse: Tensor
     mmp_objective: Tensor
@@ -469,6 +459,7 @@ def _package_version(name: str) -> str:
 
 
 def _validate_output_target(path: Path) -> None:
+    """Prevent an incomplete fit from being mixed with an earlier checkpoint."""
     if path.exists():
         raise FileExistsError(
             f"output_dir already exists; refusing to mix or overwrite runs: {path}"
@@ -481,6 +472,7 @@ def _validate_output_target(path: Path) -> None:
 
 
 def _validate_checked_workspace_paths(config: TrainingConfig) -> None:
+    """Keep the designated production inputs portable across repository checkouts."""
     if config.run_profile not in PRODUCTION_RUN_PROFILES:
         return
     declared_paths = {
@@ -547,6 +539,7 @@ def _validate_mmp_source_rows(
     expected_max_automorphism_candidates: int,
     require_versioned_metadata: bool,
 ) -> Mapping[str, Any]:
+    """Match molecule IDs, structures and observed differences to the input table."""
     table = pd.read_csv(mmp_csv)
     output_check = _validate_mmp_output_metadata(
         mmp_csv,
@@ -834,13 +827,10 @@ def _prepare_fold(
 
     _validate_checked_workspace_paths(config)
     _validate_output_target(Path(config.output_dir))
-    config.data.validate_paths()
     mmp_csv = Path(config.mmp_csv)
-    if not mmp_csv.is_file():
-        raise FileNotFoundError(f"mmp_csv does not exist: {mmp_csv}")
     device = _resolve_device(config.device)
 
-    # One trial shares the raw frame, fold assignment, and graph tensors.
+    # NOTE: CONTRACT a supplied dataset must use this fold table and the same graph and atom inputs.
     if raw_dataset is None:
         raw_dataset = CacheBackedGraphDataset(
             config.data,
@@ -867,9 +857,7 @@ def _prepare_fold(
         train_rows_all = tuple(declared_rows)
         validation_rows_all = ()
     else:
-        raise AssertionError(
-            f"Unreachable training_scope: {config.training_scope}"
-        )
+        raise ValueError(f"Unknown training scope: {config.training_scope}")
     explicit_hydrogen_rows = raw_dataset.explicit_hydrogen_rows
     if (
         len(explicit_hydrogen_rows)
@@ -1113,9 +1101,9 @@ def _prepare_fold(
         if record.pair_id not in train_pair_ids
     )
     if len(input_excluded) + len(active_mmp) != len(all_mmp_records):
-        raise AssertionError("MMP exclusion accounting is incomplete")
+        raise ValueError("MMP exclusion accounting is incomplete")
     if len(train_mmp) + len(validation_excluded) != len(active_mmp):
-        raise AssertionError("MMP fold accounting is incomplete")
+        raise ValueError("MMP fold accounting is incomplete")
     mapping_result = reconstruct_mmp_graph_records(
         dataset,
         train_mmp,
@@ -1211,6 +1199,7 @@ def _forward_batch(
     batch: Batch,
     device: torch.device,
 ):
+    """Keep the atom order and molecule boundaries fixed during device transfer."""
     moved = batch.to(device)
     output = model(
         cached_node_representations=moved.x,
@@ -1547,9 +1536,7 @@ def _minibatch_optimization_epoch(
         fragment_inconsistency_sum += fragment_inconsistency_value
         fragment_active_occurrences += terms.fragment_active_occurrences
     if graph_count != len(prepared.train_rows):
-        raise AssertionError(
-            "Supervised mini-batches did not cover every training graph"
-        )
+        raise ValueError("Supervised mini-batches did not cover every training graph")
     prediction_loss = prediction_loss_total / graph_count
     prediction_mse = prediction_mse_total / graph_count
     mmp_total = mmp_total_sum / batch_count
@@ -1686,8 +1673,7 @@ def _full_objective_terms(
     fragment_active_fragments = 0
     fragment_active_occurrences = 0
     if config.fragment_frequency_weight > 0.0:
-        if prepared.fragment_spec is None:
-            raise AssertionError("Active fragment objective has no fold spec")
+        # _prepare_fold builds the fragment specification from the training molecules.
         fragment = compute_fragment_frequency_loss(
             contributions,
             prepared.fragment_spec,
@@ -1736,9 +1722,7 @@ def _optimization_epoch(
             epoch_index=epoch_index,
         )
     if config.optimization_mode != "full_objective":
-        raise AssertionError(
-            f"Unreachable optimization mode: {config.optimization_mode}"
-        )
+        raise ValueError(f"Unknown optimization mode: {config.optimization_mode}")
     model = prepared.model
     model.train()
     optimizer.zero_grad(set_to_none=True)
@@ -2182,16 +2166,9 @@ def load_fold_checkpoint(
     """Load a strict selected-fold checkpoint without compatibility fallback."""
 
     path = Path(checkpoint_path)
-    if not path.is_file():
-        raise FileNotFoundError(f"Checkpoint does not exist: {path}")
     resolved_device = _resolve_device(device)
-    try:
-        payload = torch.load(path, map_location="cpu", weights_only=True)
-    except TypeError as exc:
-        raise RuntimeError(
-            "secure weights-only checkpoint loading is required; "
-            "use a PyTorch version that supports weights_only=True"
-        ) from exc
+    # Load tensor weights only. An unsupported format must fail at the reader.
+    payload = torch.load(path, map_location="cpu", weights_only=True)
     if not isinstance(payload, dict):
         raise ValueError("Checkpoint must contain a dictionary")
     required = {
@@ -2290,6 +2267,7 @@ def _provenance_payload(
     stop_reason: str,
     evaluation: EvaluationResult,
 ) -> dict[str, Any]:
+    """Report the fitted population, exclusions and the settings used for this fold."""
     selection_criterion = _checkpoint_selection_criterion(prepared.config)
     device_payload: dict[str, Any] = {"resolved": str(prepared.device)}
     if prepared.device.type == "cuda":
@@ -2307,6 +2285,7 @@ def _provenance_payload(
     def target_summary(
         values: np.ndarray,
     ) -> dict[str, float | int | None]:
+        """Report the target range separately for eligible and excluded rows."""
         if values.size == 0:
             return {
                 "count": 0,

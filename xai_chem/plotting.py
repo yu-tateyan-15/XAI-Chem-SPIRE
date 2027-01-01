@@ -317,6 +317,7 @@ def _finite_pair(
     target: Sequence[float],
     prediction: Sequence[float],
 ) -> tuple[np.ndarray, np.ndarray]:
+    """Keep target and prediction vectors paired when calculating parity statistics."""
     target_array = np.asarray(target, dtype=float).reshape(-1)
     prediction_array = np.asarray(prediction, dtype=float).reshape(-1)
     if target_array.size != prediction_array.size or target_array.size < 2:
@@ -334,6 +335,7 @@ def _regression_metrics(
     target: Sequence[float],
     prediction: Sequence[float],
 ) -> dict[str, float | int]:
+    """Report regression R² and squared Pearson correlation as separate quantities."""
     target_array, prediction_array = _finite_pair(target, prediction)
     metrics = compute_regression_metrics(target_array, prediction_array)
     if not np.isfinite(metrics.r2_score):
@@ -377,6 +379,7 @@ def _parity_limits(
     predictions: pd.DataFrame,
     limits: tuple[float, float] | None,
 ) -> tuple[float, float]:
+    """Use the same target and prediction limits so distances to the diagonal are comparable."""
     if limits is not None:
         lower, upper = (float(limits[0]), float(limits[1]))
         if not np.isfinite((lower, upper)).all() or lower >= upper:
@@ -469,6 +472,7 @@ def plot_train_validation_yy(
     return figure, metrics
 
 def _smoothed(values: pd.Series, window: int) -> pd.Series:
+    """The centered moving average is a display layer and never selects the checkpoint."""
     if isinstance(window, bool) or not isinstance(window, int) or window < 1:
         raise ValueError("smooth_window must be a positive integer")
     return values.rolling(
@@ -547,6 +551,7 @@ def _prediction_row(
     results: CompletedFoldResults,
     source_row_index: int,
 ) -> pd.Series:
+    """Pair each displayed molecule with its own target and prediction."""
     rows = results.predictions.loc[
         results.predictions["source_row_index"] == int(source_row_index)
     ]
@@ -644,6 +649,7 @@ def _atom_rows(
     *,
     side: str,
 ) -> list[dict[str, Any]]:
+    """Retain the raw signed contributions in the atom order used by the drawing."""
     rows = []
     molecule = record["molecule"]
     for atom_index, value in enumerate(record["raw_contribution"]):

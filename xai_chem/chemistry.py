@@ -8,8 +8,8 @@ from types import MappingProxyType
 from typing import Any, Mapping, Protocol
 import numpy as np
 from numpy.typing import NDArray
-from typing import Any
 from rdkit import Chem
+from torch import Tensor
 
 
 ATOM_MAPPING_VERSION = (
@@ -56,6 +56,7 @@ class InputProvenance:
     atom_mapping_version: str = ATOM_MAPPING_VERSION
 
     def __post_init__(self) -> None:
+        """Bind the molecule count and mapping convention to the stored graph data."""
         if not isinstance(self.dataset_id, str) or not self.dataset_id:
             raise ValueError("dataset_id must be a non-empty string")
         if self.dataset_id != self.dataset_id.strip():
@@ -77,6 +78,7 @@ class InputProvenance:
         object.__setattr__(self, "graph_count", int(self.graph_count))
 
     def as_dict(self) -> dict[str, Any]:
+        """Record the charge and hydrogen conventions needed to align descriptors."""
         return {
             "dataset_id": self.dataset_id,
             "dataset_sha256": self.dataset_sha256,
@@ -89,6 +91,7 @@ class InputProvenance:
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> "InputProvenance":
+        """Check the atom-index convention before reopening an existing cache."""
         if not isinstance(payload, Mapping):
             raise TypeError("input provenance must be a mapping")
         expected = {
@@ -124,12 +127,11 @@ def _integer_vector(
     name: str,
     length: int | None = None,
 ) -> NDArray[np.int64]:
+    """Copy integer atom identifiers without truncating floating-point input."""
     array = np.asarray(value)
     if array.ndim != 1:
         raise ValueError(f"{name} must be one-dimensional")
-    if not np.issubdtype(array.dtype, np.integer) or np.issubdtype(
-        array.dtype, np.bool_
-    ):
+    if not np.issubdtype(array.dtype, np.integer):
         raise ValueError(f"{name} must contain integers")
     if length is not None and len(array) != length:
         raise ValueError(f"{name} must contain exactly {length} entries")
@@ -153,6 +155,7 @@ class MoleculeInput:
     smiles_to_graph_atom_index: NDArray[np.int64]
 
     def __post_init__(self) -> None:
+        """Keep the permutation between SMILES order and graph order immutable."""
         if isinstance(self.graph_idx, bool) or not isinstance(
             self.graph_idx, (int, np.integer)
         ):
@@ -208,6 +211,7 @@ class AtomRepresentation:
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        """Align node features, atom identities and optional Cartesian coordinates."""
         values = np.asarray(self.values)
         if values.ndim != 2:
             raise ValueError("values must be a two-dimensional atom-by-feature array")
@@ -368,25 +372,12 @@ def _mapped_graph_chemistry(
     """Share one parsed molecule across atom and bond checks."""
 
     n_atoms = molecule.GetNumAtoms()
-    mapping = _to_numpy(
-        smiles_to_graph_atom_index,
-        name="smiles_to_graph_atom_index",
+    # Each SMILES atom must have exactly one graph node, regardless of atom order.
+    mapping = _integer_vector(
+        _to_numpy(smiles_to_graph_atom_index), name="smiles_to_graph_atom_index", length=n_atoms
     )
-    if (
-        mapping.shape != (n_atoms,)
-        or not np.issubdtype(mapping.dtype, np.integer)
-    ):
-        raise ValueError(
-            "smiles_to_graph_atom_index must be an integer atom vector"
-        )
-    mapping = np.asarray(mapping, dtype=np.int64)
-    if not np.array_equal(
-        np.sort(mapping), np.arange(n_atoms, dtype=np.int64)
-    ):
-        raise ValueError(
-            "smiles_to_graph_atom_index must be a full atom permutation"
-        )
-    edges = _to_numpy(edge_index, name="graph edge_index")
+    _require_permutation(mapping, name="smiles_to_graph_atom_index")
+    edges = _to_numpy(edge_index)
     if (
         edges.ndim != 2
         or edges.shape[0] != 2
@@ -435,51 +426,12 @@ def _mapped_graph_chemistry(
     )
 
 
-def _to_numpy(value: Any, *, name: str) -> np.ndarray:
-    if hasattr(value, "detach"):
-        value = value.detach()
-    if hasattr(value, "cpu"):
-        value = value.cpu()
-    if hasattr(value, "numpy"):
-        value = value.numpy()
-    try:
-        return np.asarray(value)
-    except Exception as exc:
-        raise TypeError(f"{name} cannot be converted to a NumPy array") from exc
+def _to_numpy(value: Any) -> np.ndarray:
+    """Compare tensor-backed graph fields with RDKit arrays on the CPU."""
 
-
-def _graph_num_nodes(graph: Any) -> int:
-    value = getattr(graph, "num_nodes", None)
-    if value is None:
-        node_features = getattr(graph, "x", None)
-        if node_features is None:
-            raise ValueError("graph must expose num_nodes or x")
-        value = len(node_features)
-    if hasattr(value, "item"):
-        value = value.item()
-    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
-        raise ValueError("graph num_nodes must be an integer")
-    return int(value)
-
-
-def _canonical_edges(
-    edge_index: Any,
-    *,
-    n_nodes: int,
-    source: str,
-) -> tuple[tuple[int, int], ...]:
-    edges = _to_numpy(edge_index, name=f"{source} edge_index")
-    if edges.ndim != 2 or edges.shape[0] != 2:
-        raise ValueError(f"{source} connectivity must have shape [2, num_edges]")
-    if not np.issubdtype(edges.dtype, np.integer):
-        raise ValueError(f"{source} connectivity must use integer node indices")
-    edges = np.asarray(edges, dtype=np.int64)
-    if edges.size and np.any((edges < 0) | (edges >= n_nodes)):
-        raise ValueError(f"{source} connectivity contains an out-of-range node")
-    pairs = [tuple(pair) for pair in edges.T.tolist()]
-    if len(pairs) != len(set(pairs)):
-        raise ValueError(f"{source} connectivity contains duplicate directed edges")
-    return tuple(sorted(pairs))
+    if isinstance(value, Tensor):
+        return value.detach().cpu().numpy()
+    return np.asarray(value)
 
 
 def molecule_input_from_graph(
@@ -492,83 +444,29 @@ def molecule_input_from_graph(
 ) -> MoleculeInput:
     """Create a canonical molecule only when graph topology exactly matches SMILES."""
 
-    smiles_atomic_numbers = heavy_atom_numbers_from_smiles(smiles)
-    mapping = np.asarray(smiles_to_graph_atom_index)
-    if mapping.ndim != 1 or not np.issubdtype(mapping.dtype, np.integer):
-        raise ValueError(
-            "smiles_to_graph_atom_index must be an integer vector"
-        )
-    mapping = np.asarray(mapping, dtype=np.int64)
-    if not np.array_equal(
-        np.sort(mapping), np.arange(len(smiles_atomic_numbers), dtype=np.int64)
-    ):
-        raise ValueError(
-            "smiles_to_graph_atom_index must be a full atom permutation"
-        )
-    atomic_numbers = np.empty_like(smiles_atomic_numbers)
-    atomic_numbers[mapping] = smiles_atomic_numbers
-    n_nodes = _graph_num_nodes(graph)
-    if n_nodes != len(atomic_numbers):
-        raise ValueError(
-            "graph atom count does not match the non-hydrogen SMILES atom count"
-        )
-    stored_atomic_numbers = getattr(graph, "atomic_numbers", None)
-    if stored_atomic_numbers is None:
-        raise ValueError("graph must expose explicit atomic_numbers")
-    stored_atomic_numbers = _to_numpy(
-        stored_atomic_numbers, name="graph atomic_numbers"
+    # Validate the graph against one parsed molecule. The mapping determines both
+    # atom identity and the order of the six bond channels for each directed edge.
+    molecule = _heavy_atom_molecule(smiles)
+    mapping = _to_numpy(smiles_to_graph_atom_index)
+    edges = _to_numpy(graph.edge_index)
+    atomic_numbers, expected_edge_attr = _mapped_graph_chemistry(molecule, edges, mapping)
+    if graph.num_nodes != molecule.GetNumAtoms():
+        raise ValueError("Graph and SMILES heavy-atom counts differ")
+    stored_numbers = _integer_vector(_to_numpy(graph.atomic_numbers), name="graph atomic_numbers")
+    stored_mapping = _integer_vector(
+        _to_numpy(graph.smiles_to_graph_atom_index), name="graph smiles_to_graph_atom_index"
     )
-    if (
-        stored_atomic_numbers.ndim != 1
-        or not np.issubdtype(stored_atomic_numbers.dtype, np.integer)
-        or not np.array_equal(
-            np.asarray(stored_atomic_numbers, dtype=np.int64),
-            atomic_numbers,
-        )
-    ):
-        raise ValueError(
-            "graph atomic_numbers do not match the mapped SMILES atoms"
-        )
-    stored_mapping = getattr(graph, "smiles_to_graph_atom_index", None)
-    if stored_mapping is None:
-        raise ValueError(
-            "graph must expose explicit smiles_to_graph_atom_index"
-        )
-    stored_mapping = _to_numpy(
-        stored_mapping, name="graph smiles_to_graph_atom_index"
-    )
-    if (
-        stored_mapping.ndim != 1
-        or not np.issubdtype(stored_mapping.dtype, np.integer)
-        or not np.array_equal(
-            np.asarray(stored_mapping, dtype=np.int64), mapping
-        )
-    ):
-        raise ValueError(
-            "graph smiles_to_graph_atom_index does not match the requested map"
-        )
-    graph_edges = _canonical_edges(
-        getattr(graph, "edge_index", None),
-        n_nodes=n_nodes,
-        source="graph",
-    )
-    smiles_edges = heavy_atom_edges_from_smiles(smiles)
-    expected_edges = _canonical_edges(
-        mapping[smiles_edges],
-        n_nodes=n_nodes,
-        source="SMILES",
-    )
-    if graph_edges != expected_edges:
+    if not np.array_equal(stored_numbers, atomic_numbers):
+        raise ValueError("graph atomic_numbers do not match the mapped SMILES atoms")
+    if not np.array_equal(stored_mapping, mapping):
+        raise ValueError("graph smiles_to_graph_atom_index does not match the requested map")
+
+    # Each listed edge was checked against an actual bond above. Unique edges
+    # in both directions must exhaust all heavy-atom bonds.
+    directed_edges = set(map(tuple, edges.T.tolist()))
+    if len(directed_edges) != edges.shape[1] or len(directed_edges) != 2 * molecule.GetNumBonds():
         raise ValueError("graph connectivity does not match the SMILES connectivity")
-    stored_edge_attr = getattr(graph, "edge_attr", None)
-    if stored_edge_attr is None:
-        raise ValueError("graph must expose explicit edge_attr")
-    stored_edge_attr = _to_numpy(stored_edge_attr, name="graph edge_attr")
-    expected_edge_attr = mapped_bond_features_from_smiles(
-        smiles,
-        getattr(graph, "edge_index", None),
-        mapping,
-    )
+    stored_edge_attr = _to_numpy(graph.edge_attr)
     if (
         stored_edge_attr.shape != expected_edge_attr.shape
         or not np.issubdtype(stored_edge_attr.dtype, np.number)

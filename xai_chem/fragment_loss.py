@@ -1,4 +1,4 @@
-"""Fragment loss for notebook-based atom-contribution experiments."""
+"""Compute frequency-weighted positivity and consistency penalties on training fragments."""
 
 from __future__ import annotations
 
@@ -104,15 +104,10 @@ def brics_fragments_for_smiles(
     return tuple(results)
 
 
-def build_fragment_frequency_spec(
-    dataset,
-    train_source_rows: Sequence[int],
-    *,
-    min_heavy_atoms: int = 1,
-    min_count: int = 3,
-    min_frequency: float = 0.1,
-) -> FragmentFrequencySpec:
-    """Build the frozen train-fold fragment population without disk fallback."""
+def _fragment_inputs(
+    train_source_rows: Sequence[int], min_count: int, min_frequency: float,
+) -> tuple[tuple[int, ...], float]:
+    """Check fold identity and frequency cutoffs once at the input boundary."""
 
     if isinstance(min_count, bool) or not isinstance(min_count, int):
         raise TypeError("min_count must be an integer")
@@ -126,6 +121,75 @@ def build_fragment_frequency_spec(
     rows = tuple(int(row) for row in train_source_rows)
     if not rows or len(set(rows)) != len(rows):
         raise ValueError("train_source_rows must contain unique rows")
+    return rows, frequency_threshold
+
+
+def _training_fragment_summary(
+    raw_occurrences: list[FragmentOccurrence],
+    molecule_fragments: list[set[str]],
+    scaled_activity_per_atom: list[float],
+    *,
+    min_heavy_atoms: int,
+    min_count: int,
+    frequency_threshold: float,
+) -> FragmentFrequencySpec:
+    """Count each motif once per training molecule but keep every atom occurrence."""
+
+    document_counts = Counter(
+        fragment
+        for fragments in molecule_fragments
+        for fragment in fragments
+    )
+    graph_count = len(molecule_fragments)
+    retained = {
+        fragment
+        for fragment, count in document_counts.items()
+        if count >= min_count
+    }
+    frequencies = {
+        fragment: document_counts[fragment] / float(graph_count)
+        for fragment in sorted(retained)
+    }
+    occurrences = tuple(
+        occurrence
+        for occurrence in raw_occurrences
+        if occurrence.fragment_smiles in retained
+    )
+    # The median absolute target per atom sets both the hinge and variance scales.
+    positive_margin = float(np.median(scaled_activity_per_atom))
+    if not np.isfinite(positive_margin) or positive_margin <= 0.0:
+        raise ValueError(
+            "Train-fold fragment positive margin must be finite and positive"
+        )
+    if not any(
+        frequency > frequency_threshold
+        for frequency in frequencies.values()
+    ):
+        raise ValueError(
+            "No retained train-fold fragment exceeds min_frequency"
+        )
+    return FragmentFrequencySpec(
+        occurrences=occurrences,
+        frequencies=frequencies,
+        positive_margin=positive_margin,
+        train_graph_count=graph_count,
+        min_heavy_atoms=min_heavy_atoms,
+        min_count=min_count,
+        min_frequency=frequency_threshold,
+    )
+
+
+def build_fragment_frequency_spec(
+    dataset,
+    train_source_rows: Sequence[int],
+    *,
+    min_heavy_atoms: int = 1,
+    min_count: int = 3,
+    min_frequency: float = 0.1,
+) -> FragmentFrequencySpec:
+    """Build the frozen train-fold fragment population without disk fallback."""
+
+    rows, frequency_threshold = _fragment_inputs(train_source_rows, min_count, min_frequency)
 
     raw_occurrences: list[FragmentOccurrence] = []
     molecule_fragments: list[set[str]] = []
@@ -167,46 +231,9 @@ def build_fragment_frequency_spec(
             abs(scaled_target) / float(graph.num_nodes)
         )
 
-    document_counts = Counter(
-        fragment
-        for fragments in molecule_fragments
-        for fragment in fragments
-    )
-    graph_count = len(rows)
-    retained = {
-        fragment
-        for fragment, count in document_counts.items()
-        if count >= min_count
-    }
-    frequencies = {
-        fragment: document_counts[fragment] / float(graph_count)
-        for fragment in sorted(retained)
-    }
-    occurrences = tuple(
-        occurrence
-        for occurrence in raw_occurrences
-        if occurrence.fragment_smiles in retained
-    )
-    positive_margin = float(np.median(scaled_activity_per_atom))
-    if not np.isfinite(positive_margin) or positive_margin <= 0.0:
-        raise ValueError(
-            "Train-fold fragment positive margin must be finite and positive"
-        )
-    if not any(
-        frequency > frequency_threshold
-        for frequency in frequencies.values()
-    ):
-        raise ValueError(
-            "No retained train-fold fragment exceeds min_frequency"
-        )
-    return FragmentFrequencySpec(
-        occurrences=occurrences,
-        frequencies=frequencies,
-        positive_margin=positive_margin,
-        train_graph_count=graph_count,
-        min_heavy_atoms=min_heavy_atoms,
-        min_count=min_count,
-        min_frequency=frequency_threshold,
+    return _training_fragment_summary(
+        raw_occurrences, molecule_fragments, scaled_activity_per_atom,
+        min_heavy_atoms=min_heavy_atoms, min_count=min_count, frequency_threshold=frequency_threshold,
     )
 
 
@@ -227,10 +254,8 @@ def load_fragment_frequency_spec(
     margin are recomputed on the exact active training rows.
     """
 
-    path = Path(cache_path)
-    if not path.is_file():
-        raise FileNotFoundError(f"BRICS cache does not exist: {path}")
-    with path.open("rb") as handle:
+    # Read trusted local occurrences only. Recompute frequencies on training rows.
+    with Path(cache_path).open("rb") as handle:
         payload = pickle.load(handle)
     if not isinstance(payload, dict):
         raise TypeError("BRICS cache payload must be a dictionary")
@@ -251,24 +276,7 @@ def load_fragment_frequency_spec(
     if not isinstance(cached_occurrences, dict):
         raise TypeError("BRICS frag_cache must be a dictionary")
 
-    if isinstance(min_count, bool) or not isinstance(min_count, int):
-        raise TypeError("min_count must be an integer")
-    if min_count < 1:
-        raise ValueError("min_count must be positive")
-    frequency_threshold = float(min_frequency)
-    if not np.isfinite(frequency_threshold) or not (
-        0.0 <= frequency_threshold < 1.0
-    ):
-        raise ValueError("min_frequency must satisfy 0 <= value < 1")
-    rows = tuple(int(row) for row in train_source_rows)
-    if not rows or len(set(rows)) != len(rows):
-        raise ValueError("train_source_rows must contain unique rows")
-    missing_rows = sorted(set(rows) - set(cached_occurrences))
-    if missing_rows:
-        raise ValueError(
-            "BRICS cache does not cover active training rows: "
-            f"{missing_rows[:10]}"
-        )
+    rows, frequency_threshold = _fragment_inputs(train_source_rows, min_count, min_frequency)
 
     raw_occurrences: list[FragmentOccurrence] = []
     molecule_fragments: list[set[str]] = []
@@ -278,10 +286,6 @@ def load_fragment_frequency_spec(
         if int(graph.graph_idx) != source_row:
             raise ValueError("Dataset/source-row identity mismatch")
         fragments, atom_sets = cached_occurrences[source_row]
-        if len(fragments) != len(atom_sets):
-            raise ValueError(
-                "BRICS cache fragment and atom-set lengths differ"
-            )
         molecule_fragments.append(set(str(item) for item in fragments))
         for fragment_smiles, atom_indices in zip(
             fragments,
@@ -314,46 +318,9 @@ def load_fragment_frequency_spec(
             abs(scaled_target) / float(graph.num_nodes)
         )
 
-    document_counts = Counter(
-        fragment
-        for fragments in molecule_fragments
-        for fragment in fragments
-    )
-    graph_count = len(rows)
-    retained = {
-        fragment
-        for fragment, count in document_counts.items()
-        if count >= min_count
-    }
-    frequencies = {
-        fragment: document_counts[fragment] / float(graph_count)
-        for fragment in sorted(retained)
-    }
-    occurrences = tuple(
-        occurrence
-        for occurrence in raw_occurrences
-        if occurrence.fragment_smiles in retained
-    )
-    positive_margin = float(np.median(scaled_activity_per_atom))
-    if not np.isfinite(positive_margin) or positive_margin <= 0.0:
-        raise ValueError(
-            "Train-fold fragment positive margin must be finite and positive"
-        )
-    if not any(
-        frequency > frequency_threshold
-        for frequency in frequencies.values()
-    ):
-        raise ValueError(
-            "No retained train-fold fragment exceeds min_frequency"
-        )
-    return FragmentFrequencySpec(
-        occurrences=occurrences,
-        frequencies=frequencies,
-        positive_margin=positive_margin,
-        train_graph_count=graph_count,
-        min_heavy_atoms=min_heavy_atoms,
-        min_count=min_count,
-        min_frequency=frequency_threshold,
+    return _training_fragment_summary(
+        raw_occurrences, molecule_fragments, scaled_activity_per_atom,
+        min_heavy_atoms=min_heavy_atoms, min_count=min_count, frequency_threshold=frequency_threshold,
     )
 
 
@@ -367,6 +334,7 @@ def compute_fragment_frequency_loss(
 ) -> FragmentFrequencyLoss:
     """Compute the frozen positive/consistency fragment objective exactly."""
 
+    # NOTE: CONTRACT The fold builder supplies nonempty graph indices and same-device atom vectors.
     positive_coefficient = float(positive_weight)
     consistency_coefficient = float(consistency_weight)
     epsilon = float(eps)
@@ -383,49 +351,31 @@ def compute_fragment_frequency_loss(
         raise ValueError(
             "At least one fragment component weight must be positive"
         )
+    if not np.isfinite(spec.positive_margin) or spec.positive_margin <= 0:
+        raise ValueError("Fragment margin must be finite and positive")
     if epsilon <= 0.0:
         raise ValueError("eps must be positive")
 
     scores: dict[str, list[Tensor]] = defaultdict(list)
-    reference: Tensor | None = None
     for occurrence in spec.occurrences:
         frequency = spec.frequencies[occurrence.fragment_smiles]
         if frequency <= spec.min_frequency:
             continue
-        # NOTE: CONTRACT in=contributions Mapping[int, Tensor], keyed by source row
-        #       fail-fast: KeyError if source row key is absent
+        # Collate the heavy atoms of a single occurrence before pooling across molecules.
         values = contributions[occurrence.source_row_index]
-        if values.ndim != 1 or values.numel() == 0:
-            raise ValueError(
-                "Fragment atom contributions must be non-empty vectors"
-            )
-        if not torch.is_floating_point(values):
-            raise TypeError("Fragment atom contributions must be floating point")
-        if not torch.isfinite(values).all():
-            raise ValueError("Fragment atom contributions are non-finite")
-        index = torch.tensor(
-            occurrence.graph_atom_indices,
-            dtype=torch.long,
-            device=values.device,
-        )
-        if int(index.min()) < 0 or int(index.max()) >= values.numel():
-            raise IndexError("Fragment occurrence has an out-of-range atom")
-        if reference is None:
-            reference = values
-        elif values.device != reference.device or values.dtype != reference.dtype:
-            raise ValueError(
-                "All fragment contributions must share device and dtype"
-            )
-        scores[occurrence.fragment_smiles].append(values[index].mean())
-    if reference is None or not scores:
+        index = torch.as_tensor(occurrence.graph_atom_indices, dtype=torch.long, device=values.device)
+        scores[occurrence.fragment_smiles].append(values.index_select(0, index).mean())
+    if not scores:
         raise ValueError("No active fragment occurrences are available")
 
+    reference = next(iter(scores.values()))[0]
     margin = reference.new_tensor(spec.positive_margin)
     positive_sum = reference.new_zeros(())
     positive_frequency_sum = 0.0
     consistency_sum = reference.new_zeros(())
     repeated_occurrences = 0
     active_occurrences = 0
+    # The hinge uses molecular frequency. Variance needs at least two occurrences.
     for fragment, fragment_scores in scores.items():
         values = torch.stack(fragment_scores)
         frequency = float(spec.frequencies[fragment])
@@ -455,6 +405,9 @@ def compute_fragment_frequency_loss(
         positive_coefficient * positive
         + consistency_coefficient * consistency
     )
+    # Check the reduced loss once, avoiding a device synchronization per occurrence.
+    if not torch.isfinite(total):
+        raise ValueError("Non-finite fragment loss")
     return FragmentFrequencyLoss(
         total=total,
         positive=positive,

@@ -1,19 +1,18 @@
-"""Mmp loss for notebook-based atom-contribution experiments."""
+"""Compare shared and changed atom contributions across chemically matched structures."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Iterator, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Protocol, Sequence
+
 import numpy as np
 import pandas as pd
 from .io import exact_integer
-from typing import Mapping, Sequence
 import torch
 from torch import Tensor
 from torch.nn import functional as F
-from typing import Any, Mapping, Protocol, Sequence
 from rdkit import Chem
 from torch_geometric.data import Data
 
@@ -1087,6 +1086,7 @@ def reconstruct_mmp_graph_records(
         def map_candidate(
             candidate: Sequence[tuple[int, int]],
         ) -> tuple[tuple[int, int], ...]:
+            """Translate each equivalent correspondence into the atom order used by the model."""
             return tuple(
                 (
                     int(mapping_i[atom_i]),

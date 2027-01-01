@@ -1,4 +1,4 @@
-"""Io for notebook-based atom-contribution experiments."""
+"""Preserve exact row identifiers and load trusted molecular graph types."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ def exact_integer(
 ) -> int:
     """Return an integer without silently truncating fractional values."""
 
+    # IDs may arrive as CSV floats. A rounded integer could link a molecule to the wrong graph.
     if isinstance(value, bool):
         raise ValueError(f"{name} cannot be boolean")
     if isinstance(value, Real) and not isinstance(value, Integral):
@@ -96,13 +97,8 @@ def load_pyg_data(
 ) -> Data:
     """Load one exact PyG ``Data`` object without unrestricted pickle."""
 
-    safe_globals = getattr(torch.serialization, "safe_globals", None)
-    if safe_globals is None:
-        raise RuntimeError(
-            "PyG graph loading requires a PyTorch version with "
-            "torch.serialization.safe_globals"
-        )
-    with safe_globals(list(_PYG_SAFE_GLOBALS)):
+    # Restrict deserialization to the PyG classes used by the graph writer.
+    with torch.serialization.safe_globals(list(_PYG_SAFE_GLOBALS)):
         value = torch.load(
             source,
             map_location=map_location,

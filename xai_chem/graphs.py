@@ -39,6 +39,7 @@ def _graph_filename(molecule_id: int, filename_width: int) -> str:
 
 
 def _validate_frame(frame: pd.DataFrame, target_column: str = "pIC50") -> tuple[list[int], str, int]:
+    """Verify molecular identities before assigning graph filenames and raw labels."""
     required = {"index", "Smiles", target_column}
     missing = sorted(required - set(frame.columns))
     if missing:
@@ -77,8 +78,6 @@ def _validate_frame(frame: pd.DataFrame, target_column: str = "pIC50") -> tuple[
 
 def build_graphs(dataset_csv: Path, output_root: Path, *, target_column: str = "pIC50") -> Path:
     """Build topology and raw labels using one explicitly named regression target."""
-    if not dataset_csv.is_file():
-        raise FileNotFoundError(f"Dataset CSV does not exist: {dataset_csv}")
     if output_root.exists():
         raise FileExistsError(f"Refusing to overwrite graph output: {output_root}")
     frame = pd.read_csv(dataset_csv)
@@ -201,16 +200,13 @@ def assign_activity_balanced_folds(
         raise ValueError("n_bins must be at least 2")
     if len(frame) < n_folds:
         raise ValueError("Dataset has fewer rows than requested folds")
-    missing = sorted({"index", "pIC50"} - set(frame.columns))
-    if missing:
-        raise KeyError(f"Dataset frame is missing columns: {missing}")
 
     rng = np.random.default_rng(int(seed))
     folds = frame[["index", "pIC50"]].copy()
     folds["pIC50"] = pd.to_numeric(folds["pIC50"], errors="raise")
     effective_bins = min(
         int(n_bins),
-        max(2, int(len(folds) // max(1, int(n_folds)))),
+        max(2, len(folds) // n_folds),
     )
     folds["bin"] = pd.qcut(
         folds["pIC50"],
@@ -219,10 +215,10 @@ def assign_activity_balanced_folds(
     ).astype(str)
     folds["fold"] = -1
     for _, group in folds.groupby("bin", sort=True):
-        shuffled_rows = group.index.to_numpy()
+        # A single seeded generator preserves the original shuffle order across quantile groups.
+        shuffled_rows = group.index.to_numpy(copy=True)
         rng.shuffle(shuffled_rows)
-        for offset, row_index in enumerate(shuffled_rows):
-            folds.loc[row_index, "fold"] = int(offset % n_folds)
+        folds.loc[shuffled_rows, "fold"] = np.arange(len(shuffled_rows)) % n_folds
     if (folds["fold"] < 0).any():
         raise RuntimeError("Fold assignment failed for at least one row")
     return folds[["index", "pIC50", "fold", "bin"]].sort_values(
