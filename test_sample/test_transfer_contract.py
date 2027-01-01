@@ -8,13 +8,17 @@ from unittest.mock import patch
 
 # Test figures, records and gradients with small deterministic inputs.
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import torch
+from rdkit import Chem
+from rdkit.Chem import rdDepictor
 
 # Exercise the public training, mapping and reconstruction interfaces together.
 from test_sample.benchmark_folds import stage_a_grid
 from test_sample import stage_b
 from test_sample.pair_metrics import wisp_metrics
+from xai_chem.depiction import compute_white_crop_box, plot_molecule_grid
 from xai_chem.plotting import plot_prediction_loss_curves
 from xai_chem.reconstruction import fit_pair, load_teacher_atom_contributions
 from xai_chem import brics, chemistry, graphs, mmp, results, training
@@ -208,6 +212,34 @@ class AtomContributionTest(TestCase):
         constant = fit_pair(pair, data.assign(atom_contribution=0.25), features=features)
         self.assertTrue(constant.scaling.target_pair_sd.eq(0.).all())
         self.assertTrue(constant.atoms.prediction.eq(.25).all())
+
+    def test_grid_crops_each_structure_before_placing_captions(self):
+        # A long neighbour or caption must not change the size of the benzene drawing.
+        ring = Chem.MolFromSmiles("c1ccccc1")
+        chain = Chem.MolFromSmiles("C" * 24)
+        figure = plot_molecule_grid([ring, ring, ring, chain], ["A", "B", "Longer label", "D"], columns=2)
+        self.addCleanup(plt.close, figure)
+        first, _, last, _ = figure.axes
+        image = first.images[0].get_array()
+        np.testing.assert_array_equal(image, last.images[0].get_array())
+        self.assertEqual(compute_white_crop_box(image, white_threshold=0.996, pad_px=0),
+                         (4, image.shape[0] - 4, 4, image.shape[1] - 4))
+        self.assertEqual(len(figure.texts), 4)
+
+    def test_pair_rotation_preserves_atom_coordinates(self):
+        molecules = [Chem.MolFromSmiles(s) for s in ("CCO", "CCCCCCCC")]
+        for mol in molecules:
+            rdDepictor.Compute2DCoords(mol)
+            conf = mol.GetConformer()
+            for i, (x, y, z) in enumerate(conf.GetPositions()):
+                conf.SetAtomPosition(i, (y, -x, z))
+        positions = [mol.GetConformer().GetPositions() for mol in molecules]
+        figure = plot_molecule_grid(molecules, ["A", "B"], columns=2, highlights=[[2], [6, 7]])
+        self.addCleanup(plt.close, figure)
+        for mol, original in zip(molecules, positions):
+            np.testing.assert_array_equal(mol.GetConformer().GetPositions(), original)
+        height, width = figure.axes[1].images[0].get_array().shape[:2]
+        self.assertGreater(width, height)
 
     def test_learning_curve_uses_comparable_epoch_end_predictions(self):
         # The optimization pass uses dropout and changing weights, unlike the epoch-end scores.

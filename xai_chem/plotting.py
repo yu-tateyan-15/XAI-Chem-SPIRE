@@ -7,7 +7,6 @@ Only endpoint labels and units are generalized; numeric ACs are never rescaled.
 
 from __future__ import annotations
 
-from io import BytesIO
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -20,58 +19,12 @@ from rdkit import Chem
 from rdkit.Chem.Draw import rdMolDraw2D
 
 # Compute plotted scores from the selected fold outputs.
+from .depiction import compute_white_crop_box, decode_and_trim_png, decode_png_bytes
 from .results import CompletedFoldResults
 from .training import compute_regression_metrics
 
 _SPLIT_ORDER = ("train", "validation")
 
-
-def decode_png_bytes(image_bytes: bytes) -> np.ndarray:
-    """Decode RDKit PNG bytes into a matplotlib-ready array."""
-
-    return plt.imread(BytesIO(image_bytes), format="png")
-
-def compute_white_crop_box(
-    image: np.ndarray,
-    *,
-    white_threshold: float = 0.995,
-    pad_px: int = 2,
-) -> tuple[int, int, int, int]:
-    """Return crop bounds that remove near-white outer margins."""
-
-    array = np.asarray(image)
-    if array.ndim != 3 or array.shape[-1] < 3:
-        return 0, int(array.shape[0]), 0, int(array.shape[1])
-
-    non_white = np.any(array[..., :3] < float(white_threshold), axis=-1)
-    if not np.any(non_white):
-        return 0, int(array.shape[0]), 0, int(array.shape[1])
-
-    rows = np.where(np.any(non_white, axis=1))[0]
-    columns = np.where(np.any(non_white, axis=0))[0]
-    pad = max(int(pad_px), 0)
-    return (
-        max(int(rows[0]) - pad, 0),
-        min(int(rows[-1]) + pad + 1, array.shape[0]),
-        max(int(columns[0]) - pad, 0),
-        min(int(columns[-1]) + pad + 1, array.shape[1]),
-    )
-
-def decode_and_trim_png(
-    image_bytes: bytes,
-    *,
-    white_threshold: float = 0.995,
-    pad_px: int = 2,
-) -> np.ndarray:
-    """Decode PNG bytes and remove excess white margins."""
-
-    image = decode_png_bytes(image_bytes)
-    row_start, row_stop, column_start, column_stop = compute_white_crop_box(
-        image,
-        white_threshold=white_threshold,
-        pad_px=pad_px,
-    )
-    return image[row_start:row_stop, column_start:column_stop]
 
 def resolve_contribution_color_range(
     *,
