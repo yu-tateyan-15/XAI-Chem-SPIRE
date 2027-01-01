@@ -1,5 +1,6 @@
 """Exercise double cuts through the public builder and training validator."""
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -48,6 +49,15 @@ class TerminalMappingTest(TestCase):
             )
             report = mmp_loss.validate_mmp_source_chemistry(records, sources)
         self.assertEqual(report["validated_source_pair_count"], 1)
+
+    def test_fragment_traversal_matches_rdkit_atom_order(self):
+        # Check canonical order including attachment dummies and a stereocentre.
+        for smiles, cuts in (("c1ccccc1OCC", [5]), ("CCO[C@@H](F)CCCl", [1, 5])):
+            fragments = Chem.FragmentOnBonds(Chem.MolFromSmiles(smiles), cuts)
+            for atoms in Chem.GetMolFrags(fragments):
+                _, order = mmp._component_smiles_and_atom_order(fragments, atoms)
+                self.assertEqual(order, json.loads(fragments.GetProp("_smilesAtomOutputOrder")))
+                self.assertCountEqual(order, atoms)
 
     def test_graph_identity_is_not_inferred_from_a_filename(self):
         row = dict(index=7, cid="one", Smiles="CO", pIC50=1., document_chembl_ids="series")

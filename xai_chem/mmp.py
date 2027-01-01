@@ -239,8 +239,9 @@ def _component_smiles_and_atom_order(
         canonical=True,
         isomericSmiles=True,
     )
-    # RDKit writes this order during the canonical traversal above.
-    output_order = [int(i) for i in json.loads(frag_mol.GetProp("_smilesAtomOutputOrder"))]
+    # Read the traversal indices directly to avoid serializing each component as text.
+    properties = frag_mol.GetPropsAsDict(includePrivate=True, includeComputed=True, autoConvertStrings=False)
+    output_order = list(properties["_smilesAtomOutputOrder"])
     if len(output_order) != len(atom_indices) or set(output_order) != set(
         atom_indices
     ):
