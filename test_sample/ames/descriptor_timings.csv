@@ -1,0 +1,2 @@
+task,n_new,sampling_s,started_fresh,n_reused,n_heavy,optimization1_s,hessian1_s,recovery2_s,recovery3_finalize_s,electronic_s,openff_s,aggregate_export_s,descriptor_s
+ames,20,2466.184073499986,True,0,323,2581.7522553750314,93.760408208007,0.1537477090023458,0.31720941700041294,6.184605041984469,15.13350662495941,0.9063544588861987,5164.392160334857

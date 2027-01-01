@@ -1,0 +1,2 @@
+task,n_new,sampling_s,started_fresh,n_reused,n_heavy,optimization1_s,hessian1_s,recovery2_s,recovery3_finalize_s,electronic_s,openff_s,aggregate_export_s,descriptor_s
+esol,20,1474.8173809999134,True,0,296,1635.9577730839374,90.220133415889,0.10459666699171066,0.2348194579826668,5.537707749987021,13.040547749958932,0.47277695895172656,3220.385736083612

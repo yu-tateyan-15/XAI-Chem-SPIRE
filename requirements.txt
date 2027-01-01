@@ -1,4 +1,4 @@
-# Tested CPU environment: Python 3.12.5 on macOS arm64.
+# Training and analysis on CPU: Python 3.12.5 on macOS arm64.
 torch==2.12.0
 torch-geometric==2.8.0
 chemprop==2.2.0
@@ -6,8 +6,9 @@ numpy==2.0.2
 pandas==2.3.3
 scipy==1.13.1
 scikit-learn==1.6.1
-rdkit==2026.3.1
+rdkit==2024.9.3
 matplotlib==3.10.9
 Pillow==12.1.1
+optuna==4.8.0
 papermill==2.7.0
 ipykernel==7.2.0

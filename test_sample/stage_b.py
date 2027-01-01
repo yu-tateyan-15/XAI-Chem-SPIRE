@@ -19,7 +19,7 @@ BATCH_SEEDS = (42, 43, 44, 45, 46)
 ACTIVE_AUXILIARIES = ("mmp_core", "mmp_difference", "fragment_consistency")
 
 
-def _adamw(fold):
+def optimizer_for(fold):
     """Create an optimizer without weight moments from the previous candidate."""
     return torch.optim.AdamW(
         fold.model.parameters(),
@@ -48,7 +48,7 @@ def _measure(fold):
         fold, model=deepcopy(fold.model),
         config=replace(fold.config, mmp_weight=0.0, fragment_frequency_weight=0.0),
     )
-    optimizer = _adamw(warm)
+    optimizer = optimizer_for(warm)
     for epoch in range(WARMUP_EPOCHS):
         tr._optimization_epoch(warm, optimizer, epoch_index=epoch)
 
@@ -62,7 +62,7 @@ def _measure(fold):
         )
         for index, batch in enumerate(batches):
             terms = tr._batch_loss_terms(warm, batch, include_mmp=True, include_fragment=True)
-            # Raw losses share one forward pass. Pos is measured only for comparison.
+            # Measure P for the matched R ablation, without using it in MC.
             losses = {
                 "prediction": terms.prediction_loss,
                 "fragment_positive": terms.fragment_positive,
@@ -81,7 +81,7 @@ def _measure(fold):
         if not np.isfinite(rms[key]) or rms[key] <= 0:
             raise ValueError(f"Cannot calibrate {key}: train-only gradient RMS is {rms[key]}")
     scales = {key: rms.prediction / rms[key] for key in ACTIVE_AUXILIARIES}
-    # Pos has zero weight even when its reference scale is measurable.
+    # The optional R fit uses this scale. MC ignores P even when its gradient is nonzero.
     if rms.fragment_positive > 0:
         scales["fragment_positive"] = rms.prediction / rms.fragment_positive
     calibration = LossGradientScaling(
@@ -95,49 +95,27 @@ def _measure(fold):
     return calibration, batches
 
 
-def prepare_stage_b(stage_a, raw_dataset, validation_rows, sglt2_r):
-    """Use Stage A's optimizer settings and the published R weight ratios.
-
-    Pass the selected U config with this fold's train-only MMP file and a new
-    output path, the development validation rows, and the sglt2_R.json mapping.
-    The published fold-specific scales never enter the new benchmark.
-    """
-    config = replace(
-        stage_a, epochs=sglt2_r["epochs"], fragment_positive_weight=0.0,
-        loss_gradient_scaling=LossGradientScaling(),
-        **{key: sglt2_r[key] for key in (
-            "mmp_weight", "mmp_core_weight", "mmp_difference_weight",
-            "fragment_frequency_weight", "fragment_consistency_weight",
-        )},
-    )
-    tr.seed_training_runtime(config.seed, deterministic_cudnn=True)
-    fold = tr._prepare_fold(config, raw_dataset=raw_dataset)
-    # Calibration and model selection must use the same rows as the prediction-only model.
-    if fold.validation_rows != tuple(validation_rows):
-        raise ValueError("Stage B validation rows differ from the prepared fold")
+def calibrate(template, optimization, validation_rows):
+    """Warm up a copy at the selected Step 1 rates on the same training split."""
+    if template.validation_rows != tuple(validation_rows):
+        raise ValueError("Step 2 validation rows differ from Step 1")
+    cfg = replace(template.config, **optimization)
+    fold = replace(template, config=cfg)
     with torch.random.fork_rng(devices=[fold.device] if fold.device.type == "cuda" else []):
-        scaling, batches = _measure(fold)
-    calibrated = replace(config, loss_gradient_scaling=scaling)
-    return replace(fold, config=calibrated), batches
+        return _measure(fold)
 
 
-def stage_b_trials(fold):
-    """Yield B0, three M and six MC trials from one freshly calibrated fold."""
-    cfg = fold.config
-    ref_mmp, ref_frag = cfg.mmp_weight, cfg.fragment_frequency_weight
-    # The original logarithmic search capped both group weights at 0.90.
-    grid = [(0.0, 0.0)] + [
-        (wm, wf)
-        for wf in (0.0, ref_frag / 10, ref_frag)
-        for wm in (ref_mmp / 10, ref_mmp, 0.90)
-    ]
-    # Replay the post-initialization dropout stream as well as the initial weights.
-    devices = [fold.device] if fold.device.type == "cuda" else []
-    for index, (w_mmp, w_frag) in enumerate(grid):
-        trial = replace(
-            cfg, mmp_weight=w_mmp, fragment_frequency_weight=w_frag,
-            output_dir=cfg.output_dir / f"B{index}",
-        )
-        with torch.random.fork_rng(devices=devices):
-            fresh = replace(fold, model=deepcopy(fold.model), config=trial)
-            yield index, fresh, _adamw(fresh)
+def model_config(base, group, rates, weights, reference, scaling, destination):
+    """Keep the selected optimizer, MMP ratios and C coefficient fixed between MC, M and R."""
+    # Only the positive term differs between R and MC. M has no active fragment term.
+    positive = reference["fragment_positive_weight"] if group == "R" else 0.0
+    if group == "R" and scaling.fragment_positive_gradient_rms <= 0:
+        raise ValueError("A positive gradient RMS is needed to restore P in the R ablation")
+    return replace(
+        base, **rates, output_dir=destination,
+        epochs=base.epochs if group == "U" else reference["epochs"],
+        mmp_weight=0.0 if group == "U" else weights["w_mmp"],
+        fragment_frequency_weight=weights["w_frag"] if group in ("MC", "R") else 0.0,
+        fragment_positive_weight=positive,
+        loss_gradient_scaling=scaling,
+    )

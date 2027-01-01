@@ -6,6 +6,8 @@ import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+# A training configuration declares the data and atom representation it uses.
 from .dataset import BOND_FEATURE_DIM
 from .dataset import DataConfig
 
@@ -19,7 +21,7 @@ MMP_CORE_MAPPING_METHOD = (
 )
 
 
-DEFAULT_CHEMBL3884_260729_MMP_CSV = XAI_CHEM_ROOT / "notebooks_for_sglt2/output/sglt2/training_mmp.csv"
+DEFAULT_CHEMBL3884_260729_MMP_CSV = XAI_CHEM_ROOT / "sglt2_case_study/gnn_model/output/training_mmp.csv"
 
 
 # These counts apply only to the released SGLT2 folds and their original pair list.

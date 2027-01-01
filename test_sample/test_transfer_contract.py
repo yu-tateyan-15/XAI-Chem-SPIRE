@@ -15,7 +15,6 @@ from rdkit import Chem
 from rdkit.Chem import rdDepictor
 
 # Exercise the public training, mapping and reconstruction interfaces together.
-from test_sample.benchmark_folds import stage_a_grid
 from test_sample import stage_b
 from test_sample.pair_metrics import wisp_metrics
 from xai_chem.depiction import compute_white_crop_box, plot_molecule_grid
@@ -59,34 +58,31 @@ class AtomContributionTest(TestCase):
         with self.assertRaises(ValueError):
             fit_label_scaler([2., 2., 1000.], [0, 1], mode="standard")
 
-    def test_benchmark_grid_removes_the_positive_term(self):
-        # The SGLT2 U file retains an inactive internal weight of one.
-        root = Path(".")
-        data = DataConfig(root, root, root, root)
-        u = TrainingConfig(data, root, root, "cpu", mmp_weight=0., fragment_frequency_weight=0.)
-        candidates = stage_a_grid(u)
-        self.assertEqual(len(candidates), 10)
-        self.assertEqual({c.fragment_positive_weight for c in candidates}, {0.})
-        self.assertEqual(u.fragment_positive_weight, 1.)
+    def test_matched_ablation(self):
+        # MC and R differ only in positivity. M removes the C term without changing MMP weights.
+        data = DataConfig(Path("."), Path("."), Path("."), Path("."))
+        base = TrainingConfig(data, Path("."), Path("."), "cpu", fragment_consistency_weight=.026)
+        ref = dict(epochs=150, fragment_positive_weight=.974)
+        rates = dict(learning_rate=.0002, weight_decay=.001)
+        weights = dict(w_mmp=.21, w_frag=.37)
+        def config(group):
+            return stage_b.model_config(base, group, rates, weights, ref, base.loss_gradient_scaling, Path("."))
+        u, mc, m, r = [config(name) for name in ("U", "MC", "M", "R")]
+        self.assertEqual((u.mmp_weight, u.fragment_frequency_weight, u.fragment_positive_weight), (0., 0., 0.))
+        self.assertEqual((mc.mmp_weight, mc.fragment_frequency_weight, mc.fragment_positive_weight), (.21, .37, 0.))
+        self.assertEqual(mc.fragment_consistency_weight, .026)
+        self.assertEqual(m, replace(mc, fragment_frequency_weight=0.))
+        self.assertEqual(r, replace(mc, fragment_positive_weight=.974))
+        self.assertEqual([item.epochs for item in (u, mc, m, r)], [200, 150, 150, 150])
 
     def test_stage_b_cannot_replace_validation_rows(self):
-        # Stage B must reject a proposed validation molecule from the training split.
-        root = Path(".")
-        cfg = TrainingConfig(DataConfig(root, root, root, root), root, root, "cpu")
-        reference = dict(epochs=150, mmp_weight=.47, mmp_core_weight=.59,
-                         mmp_difference_weight=.41, fragment_frequency_weight=.214,
-                         fragment_consistency_weight=.026)
-
         @dataclass
         class Split:
-            config: TrainingConfig
             validation_rows: tuple = (2,)
-            device: torch.device = torch.device("cpu")
 
-        with patch.object(training, "_prepare_fold", return_value=Split(cfg)), \
-                patch.object(stage_b, "_measure", return_value=(cfg.loss_gradient_scaling, None)) as measure:
+        with patch.object(stage_b, "_measure") as measure:
             with self.assertRaisesRegex(ValueError, "validation rows"):
-                stage_b.prepare_stage_b(cfg, None, (1,), reference)
+                stage_b.calibrate(Split(), {}, (1,))
             measure.assert_not_called()
 
     def test_ridge_joins_teacher_in_smiles_order(self):
