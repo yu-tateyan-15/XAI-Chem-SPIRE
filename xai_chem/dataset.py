@@ -6,13 +6,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Mapping, Sequence
 from typing import Any
+import copy
+
+# Link tabular targets and RDKit atom order to PyG graph tensors.
 import pandas as pd
 from rdkit import Chem
-from .io import exact_integer
-import copy
 import numpy as np
 import torch
 from torch_geometric.data import Data
+
+# Keep molecular identifiers, cached inputs and target scaling consistent.
+from .io import exact_integer
 from .io import load_pyg_data
 from .representations import ExcludedMolecule
 from .representations import RepresentationBundle

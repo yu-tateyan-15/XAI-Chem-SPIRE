@@ -5,10 +5,14 @@ from __future__ import annotations
 import shutil
 import tempfile
 from pathlib import Path
+
+# Construct directed PyG bonds and retain the original heavy-atom mapping.
 import numpy as np
 import pandas as pd
 import torch
 from torch_geometric.data import Data
+
+# Store the connectivity and identity information needed by the encoder.
 from .chemistry import ATOM_MAPPING_VERSION
 from .chemistry import heavy_atom_edges_from_smiles
 from .chemistry import heavy_atom_numbers_from_smiles

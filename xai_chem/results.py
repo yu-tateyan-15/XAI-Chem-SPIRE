@@ -7,8 +7,12 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
+
+# Read the selected fold and compare its prediction and attribution tables.
 import numpy as np
 import pandas as pd
+
+# Check that the declared inputs and training settings match the saved run.
 from .training import ATOM_CONTRIBUTION_COLUMNS
 from .training import HISTORY_COLUMNS
 from .training import PREDICTION_COLUMNS

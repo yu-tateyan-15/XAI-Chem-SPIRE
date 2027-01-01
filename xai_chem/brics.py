@@ -8,8 +8,12 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
+
+# Count fragment occurrence across distinct training molecules.
 import numpy as np
 import pandas as pd
+
+# Keep the fragment inventory and label margin aligned with the training graph.
 from .io import load_pyg_data
 from .fragment_loss import BRICS_CACHE_SCHEMA_VERSION
 from .fragment_loss import brics_fragments_for_smiles

@@ -4,10 +4,12 @@ from copy import copy
 from dataclasses import replace
 from itertools import product
 
+# Compare epoch-end errors and preserve the selected tensor state.
 import numpy as np
 import pandas as pd
 import torch
 
+# Prepare the same predictor and checkpoint format as the SGLT2 workflow.
 from xai_chem import training as tr
 
 

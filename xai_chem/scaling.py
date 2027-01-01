@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from numbers import Real
 from typing import Literal, Sequence
+
+# Fit the affine transform on the specified training rows.
 import numpy as np
 
 

@@ -7,14 +7,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Protocol, Sequence
 
+# Compare candidate core mappings on the graph and its differentiable atom scores.
 import numpy as np
 import pandas as pd
-from .io import exact_integer
 import torch
 from torch import Tensor
 from torch.nn import functional as F
 from rdkit import Chem
 from torch_geometric.data import Data
+
+# Map tabular indices without rounding or reordering atoms.
+from .io import exact_integer
 
 
 @dataclass(frozen=True)

@@ -6,10 +6,12 @@ import inspect
 import math
 from dataclasses import dataclass
 from typing import Final
+from numbers import Real
+
+# Aggregate graph features into an additive molecular prediction.
 import torch
 from torch import Tensor, nn
 from torch_geometric.nn import GATv2Conv, GCNConv, GraphNorm
-from numbers import Real
 from torch_geometric.nn import global_add_pool
 
 

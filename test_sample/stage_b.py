@@ -3,10 +3,12 @@
 from copy import deepcopy
 from dataclasses import replace
 
+# Measure loss gradients on training batches before setting their relative scales.
 import numpy as np
 import pandas as pd
 import torch
 
+# Use the training model and its saved loss coefficients.
 from xai_chem import training as tr
 from xai_chem.config import LossGradientScaling
 

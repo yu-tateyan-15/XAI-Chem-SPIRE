@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+# Fit local ridge regressions in standardized coordinates and restore atom contributions.
 import numpy as np
 import pandas as pd
 from rdkit import Chem
@@ -15,6 +16,7 @@ from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.preprocessing import StandardScaler
 
+# Match descriptor and teacher tables by source molecule and atom.
 from .io import exact_integer, exact_integers
 
 

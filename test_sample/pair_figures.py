@@ -2,6 +2,7 @@
 
 import json
 
+# Align each matched core and keep atom scores in the original SMILES order.
 import numpy as np
 import pandas as pd
 from scipy.linalg import orthogonal_procrustes

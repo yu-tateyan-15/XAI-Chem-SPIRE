@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 from typing import Any
 from typing import BinaryIO
+
+# Read only the graph types used by the molecular data files.
 import torch
 from torch_geometric.data import Data
 from torch_geometric.data.data import DataEdgeAttr, DataTensorAttr

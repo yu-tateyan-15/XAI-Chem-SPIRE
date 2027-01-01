@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 from io import StringIO
+
+# Connect each descriptor row to a heavy atom in the source SMILES.
 import numpy as np
 import pandas as pd
 import torch

@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
+# Evaluate graph batches, keep the best validation epoch and record the runtime.
 import numpy as np
 import pandas as pd
 from rdkit import rdBase
@@ -22,6 +23,7 @@ from torch_geometric.data import Batch
 from torch_geometric.loader import DataLoader
 from torch_geometric.nn import global_add_pool
 
+# Share graph order, train-only scaling and chemical constraints across model fits.
 from .config import PRODUCTION_RUN_PROFILES, TrainingConfig, serialize_output_path
 from .dataset import (
     BOND_FEATURE_DIM, CacheBackedGraphDataset, exclude_rows,

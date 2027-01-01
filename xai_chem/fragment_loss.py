@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import pickle
 from typing import Mapping, Sequence
+
+# Use RDKit cuts and differentiable tensor means for fragment scores.
 import numpy as np
 import torch
 from rdkit import Chem

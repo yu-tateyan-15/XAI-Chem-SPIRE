@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Mapping, Protocol
+
+# Map RDKit atom order to the tensors consumed by the graph model.
 import numpy as np
 from numpy.typing import NDArray
 from rdkit import Chem
