@@ -1,4 +1,4 @@
-"""SPIRE figures following Modeling/src/analysis/visualization.py.
+"""SPIRE prediction, training and atom-contribution figures.
 
 The standalone distribution retains the project's train/validation colours,
 prediction-on-x parity plots, raw bwr AC maps, and 300 dpi export policy.
@@ -11,6 +11,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+# Share color and coordinate scales across RDKit drawings and diagnostic plots.
 import matplotlib.pyplot as plt
 from matplotlib.colors import Normalize, TwoSlopeNorm
 import numpy as np
@@ -18,6 +19,7 @@ import pandas as pd
 from rdkit import Chem
 from rdkit.Chem.Draw import rdMolDraw2D
 
+# Compute plotted scores from the selected fold outputs.
 from .results import CompletedFoldResults
 from .training import compute_regression_metrics
 
@@ -487,13 +489,14 @@ def plot_prediction_loss_curves(
     smooth_window: int = 7,
     axis: Any | None = None,
 ) -> Any:
-    """Plot comparable train/validation prediction MSE in scaled space."""
+    """Compare epoch-end training and validation RMSE on the original target scale."""
 
+    # Optimization batches use dropout and changing weights. Score both sets after the update.
     history = results.history
     required = {
         "epoch",
-        "optimization_prediction_mse_scaled",
-        "validation_mse_scaled",
+        "training_rmse_raw",
+        "validation_rmse_raw",
     }
     missing = sorted(required.difference(history.columns))
     if missing:
@@ -505,13 +508,13 @@ def plot_prediction_loss_curves(
     epoch = history["epoch"].to_numpy(dtype=float)
     specifications = (
         (
-            "optimization_prediction_mse_scaled",
-            "train prediction MSE (scaled)",
+            "training_rmse_raw",
+            "Training RMSE",
             "tab:blue",
         ),
         (
-            "validation_mse_scaled",
-            "validation prediction MSE (scaled)",
+            "validation_rmse_raw",
+            "Validation RMSE",
             "tab:orange",
         ),
     )
@@ -537,10 +540,10 @@ def plot_prediction_loss_curves(
             label="selected checkpoint epoch",
         )
     axis.set_xlabel("Epoch")
-    axis.set_ylabel("Prediction MSE (scaled target space)")
+    axis.set_ylabel("RMSE (original target units)")
     axis.set_title(
-        f"Fold {int(results.training_config['validation_fold']) + 1} "
-        "Prediction Loss"
+        f"Fold {int(results.training_config['validation_fold'])} "
+        "Prediction RMSE"
     )
     axis.legend()
     axis.grid(alpha=0.25)

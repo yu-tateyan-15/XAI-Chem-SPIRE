@@ -1,28 +1,20 @@
 """Summaries of already exported validation predictions and atom contributions."""
 
+# Pool atom ranks and distinguish undefined correlations from zero.
 import numpy as np
-import pandas as pd
+
+# Use the same prediction-gap definitions across datasets.
 from xai_chem import wisp
 
 
 def wisp_metrics(pairs):
     """Keep the defined WISP metrics when, for instance, every target gap is +1."""
-    # NOTE: CONTRACT Only finite validation pairs with nonconstant predicted gaps enter.
-    observed = pairs.observed_gap
-    if observed.nunique() > 1:
+    if pairs.observed_gap.nunique() > 1:
         return wisp.summarize_official_wisp_metrics(pairs)
-    # The official wrapper raises on a constant target. The remaining four
-    # definitions do not depend on target values and use the original i-j order.
-    pred = pairs.prediction_gap
-    var = pairs.variable_attribution_gap
-    return {
-        "n_pairs_evaluated": len(pairs),
-        "whole_to_prediction_pearson_r_squared": pred.corr(pairs.whole_attribution_gap)**2,
-        "variable_to_prediction_pearson_r_squared": pred.corr(var)**2,
-        "whole_to_observed_pearson_r_squared": np.nan,
-        "constant_attribution_gap_std": pairs.constant_attribution_gap.std(ddof=0),
-        "variable_to_prediction_direction_accuracy": ((var > 0) == (pred > 0)).mean(),
-    }
+    # A constant class difference has no Pearson correlation. Keep the other four metrics.
+    summary = wisp.summarize_prediction_metrics(pairs)
+    summary["whole_to_observed_pearson_r_squared"] = np.nan
+    return summary
 
 
 def reference_ranks(atoms, score, sign):

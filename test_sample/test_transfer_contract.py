@@ -6,12 +6,16 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+# Test figures, records and gradients with small deterministic inputs.
+import matplotlib.pyplot as plt
 import pandas as pd
 import torch
 
-# The benchmark uses the same graph, fold and loss implementations as SGLT2.
+# Exercise the public training, mapping and reconstruction interfaces together.
 from test_sample.benchmark_folds import stage_a_grid
 from test_sample import stage_b
+from test_sample.pair_metrics import wisp_metrics
+from xai_chem.plotting import plot_prediction_loss_curves
 from xai_chem.reconstruction import fit_pair, load_teacher_atom_contributions
 from xai_chem import brics, chemistry, graphs, mmp, results, training
 from xai_chem.config import TrainingConfig
@@ -204,6 +208,35 @@ class AtomContributionTest(TestCase):
         constant = fit_pair(pair, data.assign(atom_contribution=0.25), features=features)
         self.assertTrue(constant.scaling.target_pair_sd.eq(0.).all())
         self.assertTrue(constant.atoms.prediction.eq(.25).all())
+
+    def test_learning_curve_uses_comparable_epoch_end_predictions(self):
+        # The optimization pass uses dropout and changing weights, unlike the epoch-end scores.
+        table = pd.DataFrame(dict(epoch=[1, 2], is_best=[True, False],
+                                  training_rmse_raw=[.7, .5], validation_rmse_raw=[.6, .8],
+                                  optimization_prediction_mse_scaled=[3., 4.], validation_mse_scaled=[.2, .4]))
+        result = results.CompletedFoldResults(Path("."), {}, {"validation_fold": 0}, {},
+                                              table, pd.DataFrame(), pd.DataFrame(), Path("."))
+        figure = plot_prediction_loss_curves(result)
+        axis = figure.axes[0]
+        self.assertIn("Fold 0", axis.get_title())
+        self.assertIn("RMSE", axis.get_ylabel())
+        self.assertEqual(axis.lines[0].get_ydata().tolist(), [.7, .5])
+        self.assertEqual(axis.lines[2].get_ydata().tolist(), [.6, .8])
+        self.assertEqual(list(axis.lines[-1].get_xdata()), [1, 1])
+        plt.close(figure)
+
+    def test_constant_class_gap_has_no_observed_correlation(self):
+        # All pairs differ by one class. Predicted directions and core spread remain defined.
+        pairs = pd.DataFrame(dict(prediction_gap=[-1., 0., 1.], observed_gap=[1., 1., 1.],
+                                  variable_attribution_gap=[-2., 0., 2.], whole_attribution_gap=[-1., 0., 1.],
+                                  constant_attribution_gap=[1., 0., -1.]))
+        summary = wisp_metrics(pairs)
+        self.assertTrue(pd.isna(summary["whole_to_observed_pearson_r_squared"]))
+        self.assertEqual(summary["variable_to_prediction_direction_accuracy"], 1.)
+        self.assertAlmostEqual(summary["variable_to_prediction_pearson_r_squared"], 1.)
+        self.assertAlmostEqual(summary["constant_attribution_gap_std"], (2 / 3)**.5)
+        with self.assertRaisesRegex(ValueError, "finite"):
+            wisp_metrics(pairs.assign(prediction_gap=[float("nan"), 0., 1.]))
 
     def test_ambiguous_or_nonfinite_result(self):
         # A duplicate weight or an overflow must be caught at the JSON boundary.

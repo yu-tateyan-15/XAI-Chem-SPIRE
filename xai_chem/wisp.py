@@ -1,13 +1,14 @@
 """WISP's five metrics on SPIRE's corrected MMPs and raw atom contributions.
 
-Definitions follow Modeling/src/analysis/wisp_metrics_official.py and
-Janssen et al., DOI:10.1039/D5DD00398A, https://github.com/kerjans/ml-XAI.
+Definitions follow Janssen et al. (10.1039/D5DD00398A) and https://github.com/kerjans/ml-XAI.
 WISP reports squared Pearson correlation, not regression R-squared.
 """
 
 from __future__ import annotations
 
 import json
+
+# Calculate correlation, core dispersion and direction on the original pair orientation.
 import numpy as np
 import pandas as pd
 
@@ -73,8 +74,8 @@ def _pearson_r_squared(left, right):
     return value
 
 
-def summarize_official_wisp_metrics(pairs):
-    """Return the official five metrics, without project-specific extensions."""
+def summarize_prediction_metrics(pairs):
+    """Compute the four metrics that remain defined for a constant observed gap."""
     columns = ["prediction_gap", "observed_gap", "whole_attribution_gap",
                "variable_attribution_gap", "constant_attribution_gap"]
     if len(pairs) < 2 or not np.isfinite(pairs[columns].to_numpy()).all():
@@ -85,10 +86,17 @@ def summarize_official_wisp_metrics(pairs):
             pairs.prediction_gap, pairs.whole_attribution_gap),
         "variable_to_prediction_pearson_r_squared": _pearson_r_squared(
             pairs.prediction_gap, pairs.variable_attribution_gap),
-        "whole_to_observed_pearson_r_squared": _pearson_r_squared(
-            pairs.observed_gap, pairs.whole_attribution_gap),
         "constant_attribution_gap_std": float(np.std(pairs.constant_attribution_gap, ddof=0)),
         # Official direction classification uses > 0; a zero is non-positive.
         "variable_to_prediction_direction_accuracy": float(np.mean(
             (pairs.variable_attribution_gap > 0) == (pairs.prediction_gap > 0))),
     }
+
+
+def summarize_official_wisp_metrics(pairs):
+    """Report all five WISP metrics when the observed differences vary."""
+    summary = summarize_prediction_metrics(pairs)
+    summary["whole_to_observed_pearson_r_squared"] = _pearson_r_squared(
+        pairs.observed_gap, pairs.whole_attribution_gap
+    )
+    return summary
