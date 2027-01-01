@@ -61,3 +61,8 @@ class TerminalMappingTest(TestCase):
         self.check_mapping(("Cc1c([N+](=O)[O-])cc([N+](=O)[O-])cc1[N+](=O)[O-]",
                             "O=[N+]([O-])c1ccc([N+](=O)[O-])cc1"),
                            "[1*][N+](=O)[O-].[2*][N+](=O)[O-]")
+
+    def test_stereospecific_ring(self):
+        self.check_mapping(("Oc1ccc([C@H]2CC[C@H](CC(=O)O)CC2)cc1",
+                            "O=C(O)C[C@H]1CC[C@H](CCC)CC1"),
+                           "[1*][C@H]1CC[C@H](CC(=O)O)CC1")

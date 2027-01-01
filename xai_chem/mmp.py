@@ -1341,13 +1341,13 @@ def _cut_combo(record: dict, side: str, mol: Chem.Mol) -> list[tuple[int, int, i
     return combo
 
 
-def _mapping_candidate_count(
+def _matching_core_assignments(
     *,
     frag_mol: Chem.Mol,
     core_smiles: str,
     core_atoms: set[int],
     n_original_atoms: int,
-) -> int:
+) -> set[tuple[int, ...]]:
     query = Chem.MolFromSmiles(core_smiles)
     if query is None:
         raise ValueError("core_smiles does not parse")
@@ -1374,7 +1374,7 @@ def _mapping_candidate_count(
             candidates.add(parent_assignment)
     if not candidates:
         raise ValueError("no exact shared-core substructure correspondence found")
-    return len(candidates)
+    return candidates
 
 
 def _core_pair_candidates_from_automorphisms(
@@ -1557,12 +1557,16 @@ def _reconstruct_side(
         addDummies=True,
         dummyLabels=dummy_labels,
     )
-    candidate_count = _mapping_candidate_count(
+    assignments = _matching_core_assignments(
         frag_mol=frag_mol,
         core_smiles=generated_core_smiles,
         core_atoms=core_atoms,
         n_original_atoms=n_atoms,
     )
+    # For stereospecific rings, the SMILES traversal can reverse the only
+    # chirality-preserving match. Keep the traversal whenever it is valid.
+    if tuple(parent for _, parent in query_to_parent) not in assignments:
+        query_to_parent = list(zip((idx for idx, _ in query_to_parent), min(assignments)))
     fragment_record = {
         "core_atoms": sorted(core_atoms),
         "core_query_atom_to_parent": [
@@ -1575,7 +1579,7 @@ def _reconstruct_side(
         ],
         "core_mapping_method": CORE_MAPPING_METHOD,
     }
-    return fragment_record, candidate_count
+    return fragment_record, len(assignments)
 
 
 def _order_equivalent_terminals(record: dict, mol_i: Chem.Mol, mol_j: Chem.Mol) -> None:
